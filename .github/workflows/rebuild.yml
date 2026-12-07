@@ -1,0 +1,87 @@
+# Daily check: if the statically linked C libraries (OpenSSL, SQLite, musl)
+# in the builder's Alpine branch have new versions compared to the latest
+# release, rebuild that release from the same source and republish it.
+name: rebuild
+
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Rebuild even if nothing changed
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    outputs:
+      needed: ${{ steps.compare.outputs.needed }}
+      tag: ${{ steps.latest.outputs.tag }}
+      version: ${{ steps.latest.outputs.version }}
+      rebuild: ${{ steps.compare.outputs.rebuild }}
+      note: ${{ steps.compare.outputs.note }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - id: latest
+        run: |
+          tag=$(gh release view --repo "${{ github.repository }}" --json tagName -q .tagName 2>/dev/null || true)
+          if [ -z "$tag" ]; then echo "No releases yet; nothing to rebuild."; fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+      - if: steps.latest.outputs.tag != ''
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.latest.outputs.tag }}
+      - if: steps.latest.outputs.tag != ''
+        id: compare
+        run: |
+          tag="${{ steps.latest.outputs.tag }}"
+          gh release download "$tag" --repo "${{ github.repository }}" -p BUILDINFO-linux-amd64.json -O old.json
+
+          docker build --pull --no-cache -t lm-builder -f build/builder.Dockerfile build
+          current() { docker run --rm lm-builder sh -c "apk list --installed $1 | head -n1 | cut -d' ' -f1 | sed 's/^$1-//'"; }
+
+          changes=""
+          for pair in openssl:openssl-libs-static sqlite:sqlite-static musl:musl; do
+            key="${pair%%:*}"; pkg="${pair#*:}"
+            old=$(jq -r ".$key" old.json)
+            new=$(current "$pkg")
+            echo "$key: released=$old current=$new"
+            if [ "$old" != "$new" ]; then changes="$changes${changes:+, }$key $old → $new"; fi
+          done
+
+          rebuild=$(( $(jq -r '.rebuild // 0' old.json) + 1 ))
+          if [ -n "$changes" ]; then
+            needed=true; note="Rebuilt $(date -u +%Y-%m-%d) (r$rebuild): $changes"
+          elif [ "${{ inputs.force }}" = "true" ]; then
+            needed=true; note="Rebuilt $(date -u +%Y-%m-%d) (r$rebuild): manual rebuild"
+          else
+            needed=false; note=""
+          fi
+          echo "$note"
+          {
+            echo "needed=$needed"
+            echo "rebuild=$rebuild"
+            echo "note=$note"
+          } >> "$GITHUB_OUTPUT"
+
+  rebuild:
+    needs: check
+    if: needs.check.outputs.needed == 'true'
+    uses: ./.github/workflows/build.yml
+    permissions:
+      contents: write
+      packages: write
+    with:
+      ref: ${{ needs.check.outputs.tag }}
+      publish: rebuild
+      version: ${{ needs.check.outputs.version }}
+      rebuild: ${{ fromJSON(needs.check.outputs.rebuild) }}
+      fresh_builder: true
+      rebuild_note: ${{ needs.check.outputs.note }}

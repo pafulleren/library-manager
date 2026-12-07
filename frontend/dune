@@ -1,0 +1,33 @@
+; Keep dune out of Gleam/Bun/Lustre working directories.
+(dirs :standard \ build node_modules .lustre dist)
+
+; Default (dev) profile: build the frontend from source. Needs gleam, erlang
+; and bun, which the Nix devShell provides.
+(rule
+ (enabled_if
+  (<> %{profile} static))
+ (targets
+  (dir dist))
+ (deps
+  gleam.toml
+  manifest.toml
+  package.json
+  bun.lock
+  (source_tree src)
+  (source_tree assets))
+ (action
+  (progn
+   (run bun install --frozen-lockfile)
+   (run gleam run -m lustre/dev build --minify --outdir=dist))))
+
+; Static (release) profile: use the assets built by the separate CI frontend
+; job, downloaded into frontend/prebuilt/.
+(rule
+ (enabled_if
+  (= %{profile} static))
+ (targets
+  (dir dist))
+ (deps
+  (source_tree prebuilt))
+ (action
+  (run cp -RL prebuilt dist)))

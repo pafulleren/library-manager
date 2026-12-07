@@ -1,0 +1,13 @@
+; Fully static executables for release builds (Alpine/musl only):
+;   dune build --profile static
+; The frontend is taken from frontend/prebuilt/ in this profile, see
+; frontend/dune.
+;
+; -no-pie: Alpine's GCC turns -static into static-PIE by default, which the
+; OCaml 5 runtime doesn't support (it segfaults during startup in
+; caml_init_domains because its thread-local domain state isn't set up).
+
+(env
+ (static
+  (link_flags
+   (:standard -ccopt -static -ccopt -no-pie))))

@@ -1,0 +1,102 @@
+html,
+body {
+  margin: 0;
+  height: 100%;
+  font-family: "Roboto Flex Variable", system-ui, sans-serif;
+}
+
+/* The M3 colour tokens are defined on <m3e-theme>, so the page background
+   has to be painted there rather than on <body>. */
+.app-theme {
+  display: block;
+  min-height: 100vh;
+  background: var(--md-sys-color-background);
+  color: var(--md-sys-color-on-background);
+}
+
+.shell {
+  display: flex;
+  min-height: 100vh;
+}
+
+.shell-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.shell-content {
+  flex: 1;
+  padding: 16px 24px;
+}
+
+.shell-bar {
+  display: none;
+}
+
+/* Compact windows: bottom navigation bar instead of the rail. */
+@media (max-width: 599px) {
+  .shell {
+    flex-direction: column;
+  }
+
+  .shell-rail {
+    display: none;
+  }
+
+  .shell-bar {
+    display: flex;
+    position: sticky;
+    bottom: 0;
+  }
+
+  .shell-content {
+    padding: 16px;
+  }
+}
+
+.health {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  font-size: 0.875rem;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.health.ok {
+  color: var(--md-sys-color-primary);
+}
+
+.health.error {
+  color: var(--md-sys-color-error);
+}
+
+@media (max-width: 599px) {
+  .health-label {
+    display: none;
+  }
+}
+
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 4px;
+  margin-top: 15vh;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.empty-state h2 {
+  margin: 8px 0 0;
+  font-weight: 500;
+  color: var(--md-sys-color-on-surface);
+}
+
+.empty-icon {
+  font-size: 48px;
+  --m3e-icon-size: 48px;
+  color: var(--md-sys-color-primary);
+}

@@ -1,0 +1,16 @@
+# Build outputs
+_build/
+_build-static/
+dist/
+result
+
+# Frontend tooling
+frontend/build/
+frontend/node_modules/
+frontend/.lustre/
+frontend/dist/
+frontend/prebuilt/
+
+# Local runtime data
+data/
+library/

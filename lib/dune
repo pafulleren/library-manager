@@ -1,0 +1,23 @@
+(library
+ (name library_manager)
+ (libraries
+  dream
+  caqti
+  caqti.classic
+  caqti-lwt
+  caqti-lwt.unix
+  caqti-driver-sqlite3
+  cmdliner
+  magic-mime
+  yojson
+  uri
+  lwt
+  lwt.unix
+  unix))
+
+(rule
+ (target version.ml)
+ (action
+  (with-stdout-to
+   %{target}
+   (echo "let v = \"%{version:library-manager}\"\n"))))

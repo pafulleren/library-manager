@@ -1,0 +1,12 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+
+  # Alpine base of the static-build image (build/builder.Dockerfile).
+  - package-ecosystem: docker
+    directory: /build
+    schedule:
+      interval: weekly

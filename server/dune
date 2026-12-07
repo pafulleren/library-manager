@@ -1,0 +1,10 @@
+(rule
+ (targets assets.ml)
+ (deps ../frontend/dist)
+ (action
+  (run ocaml-crunch -m plain %{deps} -o %{targets})))
+
+(executable
+ (public_name library-manager)
+ (name main)
+ (libraries library_manager cmdliner))

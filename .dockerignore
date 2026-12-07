@@ -1,0 +1,4 @@
+# The runtime image only needs dist/. Keep the build context small (and keep
+# .jj/.git, build dirs, node_modules and local data out of it).
+*
+!dist/
