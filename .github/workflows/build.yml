@@ -59,7 +59,7 @@ jobs:
           gleam test --target javascript --runtime bun
       - name: Build (with size budget)
         run: scripts/build-frontend.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: frontend-prebuilt
           path: frontend/prebuilt/
@@ -102,7 +102,7 @@ jobs:
             -e VERSION="${{ inputs.version }}" -e REBUILD="${{ inputs.rebuild }}" \
             lm-builder scripts/build-static.sh
           sudo chown -R "$(id -u):$(id -g)" dist ~/opam-root
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: static-${{ matrix.arch }}
           path: dist/
