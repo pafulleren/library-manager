@@ -8,6 +8,8 @@
   caqti-lwt.unix
   caqti-driver-sqlite3
   cmdliner
+  digestif
+  safepass
   magic-mime
   yojson
   uri

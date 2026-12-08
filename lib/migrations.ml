@@ -58,6 +58,19 @@ let all : (int * string list) list =
         "CREATE INDEX book_files_book ON book_files(book_id)";
         "CREATE INDEX book_files_sha256 ON book_files(sha256)";
       ] );
+    ( 2,
+      [
+        (* Login sessions. Only a SHA-256 hash of the cookie token is stored,
+           so a leaked database doesn't leak usable sessions. *)
+        {|CREATE TABLE sessions (
+            token_hash TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            expires_at TEXT NOT NULL
+          )|};
+        "CREATE INDEX sessions_user ON sessions(user_id)";
+        "CREATE INDEX sessions_expires ON sessions(expires_at)";
+      ] );
   ]
 
 let create_table =

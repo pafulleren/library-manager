@@ -33,11 +33,8 @@ let security_headers : Dream.middleware =
   Dream.set_header response "Referrer-Policy" "same-origin";
   response
 
-let json ?(status = `OK) value =
-  Dream.json ~status (Yojson.Safe.to_string value)
-
-let json_error status message =
-  json ~status (`Assoc [ ("error", `String message) ])
+let json = Http.json
+let json_error status message = Http.error ~status message
 
 (* API ------------------------------------------------------------------- *)
 
@@ -122,10 +119,18 @@ let router ~assets =
   in
   Dream.router
     [
-      Dream.scope "/api" []
+      Dream.scope "/api" [ Http.json_only ]
         [
           Dream.get "/health" health;
           Dream.head "/health" (head health);
+          Dream.get "/session" Account_api.session;
+          Dream.get "/setup" Account_api.setup_status;
+          Dream.post "/setup" Account_api.setup;
+          Dream.post "/login" Account_api.login;
+          Dream.post "/logout" Account_api.logout;
+          (* Everything below needs a signed-in user. *)
+          Dream.scope "/" [ Account_api.require_user ]
+            [ Dream.get "/me" Account_api.me ];
           Dream.any "/**" (fun _ -> json_error `Not_Found "not found");
         ];
       Dream.get "/**" (frontend ~assets);
@@ -134,7 +139,6 @@ let router ~assets =
 
 let app ~assets ~secret ~database_path =
   Dream.logger @@ security_headers @@ Dream.set_secret secret
-  @@ Dream.cookie_sessions
   @@ Dream.sql_pool ~post_connect:Db.configure
        (Uri.to_string (Db.uri database_path))
-  @@ router ~assets
+  @@ Auth.load_user @@ router ~assets

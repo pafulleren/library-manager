@@ -16,9 +16,14 @@
   (source_tree src)
   (source_tree assets))
  (action
-  (progn
-   (run bun install --frozen-lockfile)
-   (run gleam run -m lustre/dev build --minify --outdir=dist))))
+  ; NODE_ENV=production makes Bun pick production builds of dependencies
+  ; (otherwise Lit ships in dev mode).
+  (setenv
+   NODE_ENV
+   production
+   (progn
+    (run bun install --frozen-lockfile)
+    (run gleam run -m lustre/dev build --minify --outdir=dist)))))
 
 ; Static (release) profile: use the assets built by the separate CI frontend
 ; job, downloaded into frontend/prebuilt/.

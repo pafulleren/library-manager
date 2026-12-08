@@ -43,6 +43,7 @@
   tls-lwt
   ca-certs
   safepass
+  digestif
   magic-mime
   (crunch :build)
   (alcotest :with-test)

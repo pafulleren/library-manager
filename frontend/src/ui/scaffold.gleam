@@ -25,6 +25,15 @@ pub type Destination(route) {
   Destination(route: route, icon: String, label: String)
 }
 
+/// The theme on its own, for screens shown without navigation (sign-in,
+/// first-run setup).
+pub fn themed(content: List(Element(msg))) -> Element(msg) {
+  theme.new()
+  |> theme.color(seed_colour)
+  |> theme.variant(theme_variant.Fidelity)
+  |> theme.render([attribute.class("app-theme")], content)
+}
+
 pub fn view(
   title title: String,
   destinations destinations: List(Destination(route)),
@@ -37,10 +46,7 @@ pub fn view(
     nav_items(destinations, current, on_navigate)
   }
 
-  theme.new()
-  |> theme.color(seed_colour)
-  |> theme.variant(theme_variant.Fidelity)
-  |> theme.render([attribute.class("app-theme")], [
+  themed([
     html.div([attribute.class("shell")], [
       nav_rail.new(nav_bar_mode.Compact)
         |> nav_rail.render([attribute.class("shell-rail")], items()),

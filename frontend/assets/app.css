@@ -100,3 +100,108 @@ body {
   --m3e-icon-size: 48px;
   color: var(--md-sys-color-primary);
 }
+
+.splash {
+  min-height: 100vh;
+}
+
+/* Present for assistive tech / form semantics, invisible on screen. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Sign-in / first-run setup */
+
+.auth-page {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  box-sizing: border-box;
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 400px;
+}
+
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+}
+
+.auth-header {
+  text-align: center;
+  margin-bottom: 8px;
+}
+
+.auth-header h1 {
+  margin: 8px 0 4px;
+  font-size: 1.5rem;
+  font-weight: 500;
+  color: var(--md-sys-color-on-surface);
+}
+
+.auth-header p {
+  margin: 0;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.auth-icon {
+  --m3e-icon-size: 40px;
+  font-size: 40px;
+  color: var(--md-sys-color-primary);
+}
+
+.auth-field {
+  width: 100%;
+}
+
+.auth-error {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--md-sys-color-error-container);
+  color: var(--md-sys-color-on-error-container);
+  font-size: 0.875rem;
+}
+
+.auth-submit {
+  margin-top: 8px;
+  align-self: stretch;
+}
+
+/* Settings */
+
+.settings {
+  max-width: 640px;
+}
+
+.settings h2 {
+  font-size: 1rem;
+  font-weight: 500;
+  color: var(--md-sys-color-primary);
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.settings-label {
+  flex: 1;
+  min-width: 12rem;
+}
