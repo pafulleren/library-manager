@@ -35,7 +35,7 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
       - if: steps.latest.outputs.tag != ''
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ steps.latest.outputs.tag }}
       - if: steps.latest.outputs.tag != ''
@@ -71,17 +71,25 @@ jobs:
             echo "note=$note"
           } >> "$GITHUB_OUTPUT"
 
-  rebuild:
+  build:
     needs: check
     if: needs.check.outputs.needed == 'true'
     uses: ./.github/workflows/build.yml
+    with:
+      ref: ${{ needs.check.outputs.tag }}
+      version: ${{ needs.check.outputs.version }}
+      rebuild: ${{ fromJSON(needs.check.outputs.rebuild) }}
+      fresh_builder: true
+
+  publish:
+    needs: [check, build]
+    uses: ./.github/workflows/publish.yml
     permissions:
       contents: write
       packages: write
     with:
       ref: ${{ needs.check.outputs.tag }}
-      publish: rebuild
+      mode: rebuild
       version: ${{ needs.check.outputs.version }}
       rebuild: ${{ fromJSON(needs.check.outputs.rebuild) }}
-      fresh_builder: true
       rebuild_note: ${{ needs.check.outputs.note }}

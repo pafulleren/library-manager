@@ -1,6 +1,7 @@
 # Reusable build pipeline: frontend once, then static binaries per
-# architecture, then (optionally) publishing. Called by ci.yml, release.yml
-# and rebuild.yml.
+# architecture, uploaded as artifacts. Read-only: publishing lives in
+# publish.yml so that CI and pull requests never need write permissions.
+# Called by ci.yml, release.yml and rebuild.yml.
 name: build
 
 on:
@@ -10,10 +11,6 @@ on:
         description: "Git ref to build (default: the triggering ref)"
         type: string
         default: ""
-      publish:
-        description: "none | release | rebuild"
-        type: string
-        default: none
       version:
         description: Version to stamp into the binary (without leading v)
         type: string
@@ -26,10 +23,6 @@ on:
         description: Build the builder image with --pull --no-cache
         type: boolean
         default: false
-      rebuild_note:
-        description: Line appended to the release notes on rebuilds
-        type: string
-        default: ""
 
 permissions:
   contents: read
@@ -38,17 +31,17 @@ jobs:
   frontend:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
       - uses: erlef/setup-beam@v1
         with:
           version-file: .tool-versions
-          version-type: strict
+          version-type: loose
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .tool-versions
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: frontend/build/packages
           key: gleam-${{ hashFiles('frontend/manifest.toml') }}
@@ -59,7 +52,7 @@ jobs:
           gleam test --target javascript --runtime bun
       - name: Build (with size budget)
         run: scripts/build-frontend.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: frontend-prebuilt
           path: frontend/prebuilt/
@@ -77,10 +70,10 @@ jobs:
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: frontend-prebuilt
           path: frontend/prebuilt
@@ -89,7 +82,7 @@ jobs:
           flags=()
           if [ "${{ inputs.fresh_builder }}" = "true" ]; then flags=(--pull --no-cache); fi
           docker build "${flags[@]}" -t lm-builder -f build/builder.Dockerfile build
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/opam-root
           key: opam-${{ matrix.arch }}-${{ hashFiles('build/builder.Dockerfile', '*.opam', '*.opam.locked') }}
@@ -102,77 +95,8 @@ jobs:
             -e VERSION="${{ inputs.version }}" -e REBUILD="${{ inputs.rebuild }}" \
             lm-builder scripts/build-static.sh
           sudo chown -R "$(id -u):$(id -g)" dist ~/opam-root
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: static-${{ matrix.arch }}
           path: dist/
           if-no-files-found: error
-
-  publish:
-    if: inputs.publish != 'none'
-    needs: static
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-      packages: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      TAG: v${{ inputs.version }}
-      VERSION: ${{ inputs.version }}
-      REBUILD: ${{ inputs.rebuild }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.ref }}
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: static-*
-          path: dist
-          merge-multiple: true
-      - name: Release assets
-        run: |
-          cd dist
-          sha256sum library-manager-linux-* BUILDINFO-*.json > SHA256SUMS
-          cat SHA256SUMS
-      - name: GitHub release
-        run: |
-          assets=(dist/library-manager-linux-amd64 dist/library-manager-linux-arm64
-                  dist/BUILDINFO-linux-amd64.json dist/BUILDINFO-linux-arm64.json dist/SHA256SUMS)
-          if [ "${{ inputs.publish }}" = "release" ]; then
-            prerelease=()
-            case "$VERSION" in *-*) prerelease=(--prerelease) ;; esac
-            gh release create "$TAG" "${assets[@]}" --verify-tag --generate-notes "${prerelease[@]}"
-          else
-            gh release upload "$TAG" "${assets[@]}" --clobber
-            gh release view "$TAG" --json body -q .body > notes.md
-            printf '\n- %s\n' "${{ inputs.rebuild_note }}" >> notes.md
-            gh release edit "$TAG" --notes-file notes.md
-          fi
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-      - name: Image tags
-        id: tags
-        run: |
-          image="ghcr.io/$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')"
-          tags="$image:$VERSION-r$REBUILD"
-          case "$VERSION" in
-            *-*) tags="$tags,$image:$VERSION" ;;  # pre-release: no floating tags
-            *)
-              major="${VERSION%%.*}"; minor="${VERSION%.*}"
-              tags="$tags,$image:$VERSION,$image:$minor,$image:$major,$image:latest"
-              ;;
-          esac
-          echo "tags=$tags" >> "$GITHUB_OUTPUT"
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.tags.outputs.tags }}
-          labels: |
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.version=${{ inputs.version }}

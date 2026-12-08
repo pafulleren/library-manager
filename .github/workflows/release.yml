@@ -4,6 +4,9 @@ on:
   push:
     tags: ["v*"]
 
+permissions:
+  contents: read
+
 jobs:
   meta:
     runs-on: ubuntu-24.04
@@ -16,11 +19,19 @@ jobs:
   build:
     needs: meta
     uses: ./.github/workflows/build.yml
+    with:
+      ref: ${{ github.ref }}
+      version: ${{ needs.meta.outputs.version }}
+      rebuild: 0
+
+  publish:
+    needs: [meta, build]
+    uses: ./.github/workflows/publish.yml
     permissions:
       contents: write
       packages: write
     with:
       ref: ${{ github.ref }}
-      publish: release
+      mode: release
       version: ${{ needs.meta.outputs.version }}
       rebuild: 0

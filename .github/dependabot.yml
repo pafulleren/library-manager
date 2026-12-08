@@ -4,6 +4,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
 
   # Alpine base of the static-build image (build/builder.Dockerfile).
   - package-ecosystem: docker

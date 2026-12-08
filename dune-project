@@ -23,7 +23,7 @@
  (name library-manager)
  (synopsis "A self-hosted ebook library server")
  (description
-  "A simple ebook librarg server")
+  "A lightweight, self-hosted ebook library server shipped as a single static binary.")
  (depends
   (ocaml
    (>= 5.2))

@@ -1,0 +1,98 @@
+# Reusable publish step: takes the static-* artifacts produced by build.yml
+# earlier in the same workflow run and publishes them as a GitHub release
+# and a multi-arch image on GHCR. Only called by release.yml and rebuild.yml,
+# which grant it the write permissions it needs.
+name: publish
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Git ref that was built (the release tag)
+        type: string
+        required: true
+      mode:
+        description: "release (create the release) | rebuild (replace its assets)"
+        type: string
+        required: true
+      version:
+        description: Release version (without leading v)
+        type: string
+        required: true
+      rebuild:
+        description: Rebuild counter (0 for the original release build)
+        type: number
+        default: 0
+      rebuild_note:
+        description: Line appended to the release notes on rebuilds
+        type: string
+        default: ""
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      packages: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: v${{ inputs.version }}
+      VERSION: ${{ inputs.version }}
+      REBUILD: ${{ inputs.rebuild }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: static-*
+          path: dist
+          merge-multiple: true
+      - name: Release assets
+        run: |
+          cd dist
+          sha256sum library-manager-linux-* BUILDINFO-*.json > SHA256SUMS
+          cat SHA256SUMS
+      - name: GitHub release
+        run: |
+          assets=(dist/library-manager-linux-amd64 dist/library-manager-linux-arm64
+                  dist/BUILDINFO-linux-amd64.json dist/BUILDINFO-linux-arm64.json dist/SHA256SUMS)
+          if [ "${{ inputs.mode }}" = "release" ]; then
+            prerelease=()
+            case "$VERSION" in *-*) prerelease=(--prerelease) ;; esac
+            gh release create "$TAG" "${assets[@]}" --verify-tag --generate-notes "${prerelease[@]}"
+          else
+            gh release upload "$TAG" "${assets[@]}" --clobber
+            gh release view "$TAG" --json body -q .body > notes.md
+            printf '\n- %s\n' "${{ inputs.rebuild_note }}" >> notes.md
+            gh release edit "$TAG" --notes-file notes.md
+          fi
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Image tags
+        id: tags
+        run: |
+          image="ghcr.io/$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')"
+          tags="$image:$VERSION-r$REBUILD"
+          case "$VERSION" in
+            *-*) tags="$tags,$image:$VERSION" ;;  # pre-release: no floating tags
+            *)
+              major="${VERSION%%.*}"; minor="${VERSION%.*}"
+              tags="$tags,$image:$VERSION,$image:$minor,$image:$major,$image:latest"
+              ;;
+          esac
+          echo "tags=$tags" >> "$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.tags.outputs.tags }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ inputs.version }}
