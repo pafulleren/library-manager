@@ -15,9 +15,15 @@
   lwt.unix
   unix))
 
+; Release builds set LIBRARY_MANAGER_VERSION (from the git tag); otherwise
+; the version in dune-project is used. dune-project itself is never edited by
+; the build, so the generated .opam file stays unchanged.
 (rule
  (target version.ml)
+ (deps
+  (env_var LIBRARY_MANAGER_VERSION))
  (action
   (with-stdout-to
    %{target}
-   (echo "let v = \"%{version:library-manager}\"\n"))))
+   (echo
+    "let release = \"%{env:LIBRARY_MANAGER_VERSION=}\"\nlet dev = \"%{version:library-manager}\"\nlet v = if release = \"\" then dev else release\n"))))

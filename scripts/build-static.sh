@@ -58,7 +58,8 @@ fi
 # build -----------------------------------------------------------------------
 
 if [ -n "${VERSION:-}" ]; then
-  sed -i "s/^(version .*)$/(version $VERSION)/" dune-project
+  # Stamped into the binary by lib/dune; dune-project is left untouched.
+  export LIBRARY_MANAGER_VERSION="$VERSION"
 fi
 
 dune build --profile static @install @runtest
