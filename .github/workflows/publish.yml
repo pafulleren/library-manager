@@ -59,9 +59,15 @@ jobs:
           assets=(dist/library-manager-linux-amd64 dist/library-manager-linux-arm64
                   dist/BUILDINFO-linux-amd64.json dist/BUILDINFO-linux-arm64.json dist/SHA256SUMS)
           if [ "${{ inputs.mode }}" = "release" ]; then
-            prerelease=()
-            case "$VERSION" in *-*) prerelease=(--prerelease) ;; esac
-            gh release create "$TAG" "${assets[@]}" --verify-tag --generate-notes "${prerelease[@]}"
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              # Retry of a release whose earlier publish failed part-way.
+              echo "Release $TAG already exists; replacing its assets."
+              gh release upload "$TAG" "${assets[@]}" --clobber
+            else
+              prerelease=()
+              case "$VERSION" in *-*) prerelease=(--prerelease) ;; esac
+              gh release create "$TAG" "${assets[@]}" --verify-tag --generate-notes "${prerelease[@]}"
+            fi
           else
             gh release upload "$TAG" "${assets[@]}" --clobber
             gh release view "$TAG" --json body -q .body > notes.md
@@ -87,6 +93,11 @@ jobs:
               ;;
           esac
           echo "tags=$tags" >> "$GITHUB_OUTPUT"
+      - name: Recreate empty volume directories
+        # upload-artifact drops empty directories, so dist/rootfs-volumes/
+        # (the /data and /library mount points) doesn't survive the trip from
+        # the build jobs.
+        run: mkdir -p dist/rootfs-volumes/data dist/rootfs-volumes/library
       - uses: docker/build-push-action@v7
         with:
           context: .
