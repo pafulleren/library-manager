@@ -7,6 +7,7 @@ type t = {
   data_dir : string;
   library_dir : string;
   scan_staleness : int;
+  hardcover_token : string option;
 }
 
 let absolute path =
@@ -46,16 +47,28 @@ let term =
       & info [ "scan-staleness" ] ~env:(env "SCAN_STALENESS") ~docv:"SECONDS"
           ~doc:"Minimum seconds between automatic scans of the same folder.")
   in
-  let make host port data_dir library_dir scan_staleness =
+  let hardcover_token =
+    Arg.(
+      value & opt (some string) None
+      & info [ "hardcover-token" ] ~env:(env "HARDCOVER_TOKEN") ~docv:"TOKEN"
+          ~doc:"Optional Hardcover API token for ISBN and title metadata lookups.")
+  in
+  let make host port data_dir library_dir scan_staleness hardcover_token =
+    let hardcover_token =
+      match hardcover_token with
+      | Some s when String.trim s <> "" -> Some (String.trim s)
+      | _ -> None
+    in
     {
       host;
       port;
       data_dir = absolute data_dir;
       library_dir = absolute library_dir;
       scan_staleness = max 0 scan_staleness;
+      hardcover_token;
     }
   in
-  Term.(const make $ host $ port $ data_dir $ library_dir $ scan_staleness)
+  Term.(const make $ host $ port $ data_dir $ library_dir $ scan_staleness $ hardcover_token)
 
 let database_path t = Filename.concat t.data_dir "library.db"
 let secret_path t = Filename.concat t.data_dir "secret"

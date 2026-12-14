@@ -113,6 +113,17 @@ pub fn book_summary_decoder_test() {
   assert b.collections == ["Sci-Fi"]
 }
 
+pub fn lookup_candidate_decoder_test() {
+  let body =
+    "{\"title\":\"Dune\",\"subtitle\":null,\"authors\":[\"Frank Herbert\"],\"description\":\"Arrakis\",\"publisher\":\"Ace\",\"published\":\"1965\",\"language\":\"en\",\"isbn13\":\"9780441172719\",\"page_count\":688,\"series\":\"Dune Chronicles\",\"series_index\":1,\"cover_url\":\"https://assets.hardcover.app/dune.jpg\",\"source\":\"hardcover\"}"
+  let assert Ok(c) = json.parse(body, api.lookup_candidate_decoder())
+  assert c.title == "Dune"
+  assert c.authors == ["Frank Herbert"]
+  assert c.series == Some("Dune Chronicles")
+  assert c.series_index == Some(1.0)
+  assert c.source == "hardcover"
+}
+
 fn list_all(items: List(a), pred: fn(a) -> Bool) -> Bool {
   case items {
     [] -> True

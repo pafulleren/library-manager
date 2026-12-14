@@ -442,6 +442,19 @@ let save_genres_dir (module C : Caqti_lwt.CONNECTION) raw =
         let* () = ok (C.exec Q.set_setting ("genres_dir", normalised)) in
         Lwt.return (Ok normalised)
 
+let get_hardcover_token ~env_token (module C : Caqti_lwt.CONNECTION) =
+  let+ stored = ok (C.find_opt Q.get_setting "hardcover_token") in
+  match stored with
+  | Some s when String.trim s <> "" -> (Some (String.trim s), "settings")
+  | _ -> (
+      match env_token with
+      | Some s when String.trim s <> "" -> (Some (String.trim s), "env")
+      | _ -> (None, "none"))
+
+let save_hardcover_token (module C : Caqti_lwt.CONNECTION) raw =
+  let trimmed = String.trim raw in
+  ok (C.exec Q.set_setting ("hardcover_token", trimmed))
+
 (* Book summaries --------------------------------------------------------- *)
 
 let load_all_summaries (module C : Caqti_lwt.CONNECTION) =
@@ -1106,3 +1119,115 @@ let upload_epub ((module C : Caqti_lwt.CONNECTION) as db) ~library_dir ~covers_d
               in
               let+ detail = get_book db book_id in
               Ok (Option.get detail)))
+
+(* Metadata-only creation & enrichment ------------------------------------ *)
+
+let save_downloaded_cover ~covers_dir ~book_id (ext, bytes) =
+  Library.save_cover ~covers_dir ~book_id ~cover_href:(Some ("cover" ^ ext)) bytes
+
+let create_book_from_candidate ((module C : Caqti_lwt.CONNECTION) as db) ~covers_dir
+    ~cover (c : Lookup.candidate) =
+  let* book_id =
+    let* () = ok (C.start ()) in
+    Lwt.catch
+      (fun () ->
+        let* book_id =
+          ok
+            (C.find Library.Q.insert_book
+               ( (c.title, Library.sort_title_of c.title, c.description),
+                 (c.publisher, c.published, c.language, c.isbn13),
+                 (c.series, c.series_index, None) ))
+        in
+        let* () =
+          match c.subtitle with
+          | Some _ -> ok (C.exec (Q.update_book_opt_text "subtitle") (c.subtitle, book_id))
+          | None -> Lwt.return_unit
+        in
+        let* () =
+          match c.page_count with
+          | Some _ -> ok (C.exec (Q.update_book_opt_int "page_count") (c.page_count, book_id))
+          | None -> Lwt.return_unit
+        in
+        let authors =
+          List.map (fun name -> { Epub.name; sort_name = None }) c.authors
+        in
+        let* () = Library.set_authors db ~book_id authors in
+        let* () =
+          match cover with
+          | Some cov ->
+              let crel = save_downloaded_cover ~covers_dir ~book_id cov in
+              ok (C.exec Library.Q.set_book_cover (Some crel, book_id))
+          | None -> Lwt.return_unit
+        in
+        let* () = ok (C.commit ()) in
+        Lwt.return book_id)
+      (fun exn ->
+        let* _ = C.rollback () in
+        Lwt.fail exn)
+  in
+  let+ detail = get_book db book_id in
+  Option.get detail
+
+let enrich_book_from_candidate ((module C : Caqti_lwt.CONNECTION) as db) ~covers_dir
+    ~cover ~book_id (c : Lookup.candidate) =
+  let* existing = get_book db book_id in
+  match existing with
+  | None -> Lwt.return None
+  | Some _ ->
+      let* () = ok (C.start ()) in
+      let* () =
+        Lwt.catch
+          (fun () ->
+            let set_opt_text col = function
+              | Some _ as v ->
+                  let* () = ok (C.exec (Q.update_book_opt_text col) (v, book_id)) in
+                  ok (C.exec Q.upsert_override (book_id, col))
+              | None -> Lwt.return_unit
+            in
+            let set_opt_int col = function
+              | Some _ as v ->
+                  let* () = ok (C.exec (Q.update_book_opt_int col) (v, book_id)) in
+                  ok (C.exec Q.upsert_override (book_id, col))
+              | None -> Lwt.return_unit
+            in
+            let set_opt_float col = function
+              | Some _ as v ->
+                  let* () = ok (C.exec (Q.update_book_opt_float col) (v, book_id)) in
+                  ok (C.exec Q.upsert_override (book_id, col))
+              | None -> Lwt.return_unit
+            in
+            let* () =
+              ok (C.exec Q.update_book_title (c.title, Library.sort_title_of c.title, book_id))
+            in
+            let* () = ok (C.exec Q.upsert_override (book_id, "title")) in
+            let* () = set_opt_text "subtitle" c.subtitle in
+            let* () = set_opt_text "description" c.description in
+            let* () = set_opt_text "publisher" c.publisher in
+            let* () = set_opt_text "published" c.published in
+            let* () = set_opt_text "language" c.language in
+            let* () = set_opt_text "isbn13" c.isbn13 in
+            let* () = set_opt_int "page_count" c.page_count in
+            let* () = set_opt_text "series" c.series in
+            let* () = set_opt_float "series_index" c.series_index in
+            let* () =
+              match c.authors with
+              | [] -> Lwt.return_unit
+              | xs ->
+                  let authors = List.map (fun name -> { Epub.name; sort_name = None }) xs in
+                  let* () = Library.set_authors db ~book_id authors in
+                  ok (C.exec Q.upsert_override (book_id, "authors"))
+            in
+            let* () =
+              match cover with
+              | Some cov ->
+                  let crel = save_downloaded_cover ~covers_dir ~book_id cov in
+                  let* () = ok (C.exec Library.Q.set_book_cover (Some crel, book_id)) in
+                  ok (C.exec Q.upsert_override (book_id, "cover"))
+              | None -> Lwt.return_unit
+            in
+            ok (C.commit ()))
+          (fun exn ->
+            let* _ = C.rollback () in
+            Lwt.fail exn)
+      in
+      get_book db book_id

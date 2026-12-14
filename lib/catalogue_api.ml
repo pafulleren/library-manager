@@ -9,6 +9,8 @@ type ctx = {
   database_path : string;
   coordinator : Library.Coordinator.t;
   staleness_seconds : int;
+  hardcover_token : string option;
+  fetcher : Lookup.fetcher;
 }
 
 let int_param request name =
@@ -402,17 +404,113 @@ let restore_excluded request =
 
 (* Library settings ------------------------------------------------------- *)
 
-let get_library_settings request =
-  let* genres_dir = Dream.sql request Books.get_genres_dir in
-  Http.json (`Assoc [ ("genres_dir", `String genres_dir) ])
+let library_settings_json ~genres_dir ~hardcover_source =
+  `Assoc
+    [
+      ("genres_dir", `String genres_dir);
+      ("hardcover_configured", `Bool (hardcover_source <> "none"));
+      ("hardcover_source", `String hardcover_source);
+    ]
 
-let put_library_settings request =
+let get_library_settings ctx request =
+  let* genres_dir = Dream.sql request Books.get_genres_dir in
+  let* _, hardcover_source =
+    Dream.sql request (Books.get_hardcover_token ~env_token:ctx.hardcover_token)
+  in
+  Http.json (library_settings_json ~genres_dir ~hardcover_source)
+
+let put_library_settings ctx request =
   Http.with_object request @@ fun fields ->
-  let genres_dir = Http.string_field fields "genres_dir" in
-  let* res = Dream.sql request (fun db -> Books.save_genres_dir db genres_dir) in
-  match res with
+  let* genres_res =
+    match List.assoc_opt "genres_dir" fields with
+    | Some (`String raw) -> Dream.sql request (fun db -> Books.save_genres_dir db raw)
+    | _ ->
+        let+ cur = Dream.sql request Books.get_genres_dir in
+        Ok cur
+  in
+  match genres_res with
   | Error msg -> Http.error ~code:422 ~extra:[ ("field", `String "genres_dir") ] msg
-  | Ok saved -> Http.json (`Assoc [ ("genres_dir", `String saved) ])
+  | Ok genres_dir ->
+      let* () =
+        match List.assoc_opt "hardcover_token" fields with
+        | Some (`String raw) -> Dream.sql request (fun db -> Books.save_hardcover_token db raw)
+        | Some `Null -> Dream.sql request (fun db -> Books.save_hardcover_token db "")
+        | _ -> Lwt.return_unit
+      in
+      let* _, hardcover_source =
+        Dream.sql request (Books.get_hardcover_token ~env_token:ctx.hardcover_token)
+      in
+      Http.json (library_settings_json ~genres_dir ~hardcover_source)
+
+(* Metadata lookup, create & enrich --------------------------------------- *)
+
+let lookup_books ctx request =
+  Http.with_object request @@ fun fields ->
+  let query = Http.string_field fields "query" in
+  let* token, _ =
+    Dream.sql request (Books.get_hardcover_token ~env_token:ctx.hardcover_token)
+  in
+  let* res = Lookup.lookup ~fetcher:ctx.fetcher ~hardcover_token:token query in
+  match res with
+  | Error msg -> Http.error ~status:`Bad_Request msg
+  | Ok r ->
+      Http.json
+        (`Assoc
+           [
+             ("results", `List (List.map Lookup.candidate_to_json r.results));
+             ("provider", `String r.provider);
+             ("warning", Books.opt_str r.warning);
+           ])
+
+let lookup_cover ctx request =
+  match Dream.query request "url" with
+  | None -> Dream.empty `Bad_Request
+  | Some url -> (
+      let* res = Lookup.download_cover ~fetcher:ctx.fetcher url in
+      match res with
+      | None -> Dream.empty `Not_Found
+      | Some (ext, bytes) ->
+          let headers =
+            [
+              ("Content-Type", Magic_mime.lookup ("cover" ^ ext));
+              ("Cache-Control", "private, max-age=3600");
+            ]
+          in
+          Dream.respond ~headers bytes)
+
+let fetch_candidate_cover ctx (c : Lookup.candidate) =
+  match c.cover_url with
+  | Some url -> Lookup.download_cover ~fetcher:ctx.fetcher url
+  | None -> Lwt.return None
+
+let create_book ctx request =
+  Http.with_object request @@ fun fields ->
+  match Lookup.candidate_of_fields fields with
+  | Error msg -> Http.error ~code:422 ~extra:[ ("field", `String "title") ] msg
+  | Ok cand ->
+      let* cover = fetch_candidate_cover ctx cand in
+      let* detail =
+        Dream.sql request (fun db ->
+            Books.create_book_from_candidate db ~covers_dir:ctx.covers_dir ~cover cand)
+      in
+      Http.json ~status:`Created (Books.detail_to_json detail)
+
+let enrich_book ctx request =
+  match int_param request "id" with
+  | None -> Http.error ~status:`Bad_Request "Invalid book id"
+  | Some book_id -> (
+      Http.with_object request @@ fun fields ->
+      match Lookup.candidate_of_fields fields with
+      | Error msg -> Http.error ~code:422 ~extra:[ ("field", `String "title") ] msg
+      | Ok cand -> (
+          let* cover = fetch_candidate_cover ctx cand in
+          let* res =
+            Dream.sql request (fun db ->
+                Books.enrich_book_from_candidate db ~covers_dir:ctx.covers_dir ~cover ~book_id cand)
+          in
+          match res with
+          | None -> Http.error ~status:`Not_Found "Book not found"
+          | Some detail -> Http.json (Books.detail_to_json detail)))
 
 (* Naming settings -------------------------------------------------------- *)
 

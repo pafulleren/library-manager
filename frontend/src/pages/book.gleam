@@ -19,6 +19,7 @@ import m3e/form_field
 import m3e/form_field_variant
 import m3e/icon
 import ui/book_card
+import ui/lookup_panel
 
 pub type EditForm {
   EditForm(
@@ -116,6 +117,10 @@ pub type DetailHandlers(msg) {
   DetailHandlers(
     on_back: msg,
     on_edit: fn(Int) -> msg,
+    on_toggle_enrich: msg,
+    on_enrich_query: fn(String) -> msg,
+    on_enrich_search: msg,
+    on_enrich_apply: fn(api.LookupCandidate) -> msg,
     on_apply_folder_series: fn(Int) -> msg,
     on_request_delete: msg,
     on_cancel_delete: msg,
@@ -126,6 +131,7 @@ pub type DetailHandlers(msg) {
 pub fn view_detail(
   detail: Option(BookDetail),
   confirm_delete: Bool,
+  enrich_state: Option(lookup_panel.State),
   h: DetailHandlers(msg),
 ) -> Element(msg) {
   case detail {
@@ -225,6 +231,17 @@ pub fn view_detail(
                     |> icon.render([button.slot(button.Icon)]),
                   element.text("Edit metadata"),
                 ]),
+              button.new()
+                |> button.variant(button_variant.Outlined)
+                |> button.render([event.on_click(h.on_toggle_enrich)], [
+                  icon.new()
+                    |> icon.name("search")
+                    |> icon.render([button.slot(button.Icon)]),
+                  element.text(case enrich_state {
+                    Some(_) -> "Close lookup"
+                    None -> "Fetch metadata"
+                  }),
+                ]),
               case confirm_delete {
                 False ->
                   button.new()
@@ -251,6 +268,26 @@ pub fn view_detail(
                   ])
               },
             ]),
+            case enrich_state {
+              Some(st) ->
+                card.new()
+                |> card.variant(card_variant.Outlined)
+                |> card.render([attribute.class("enrich-card")], [
+                  html.div([card.slot(card.Content), attribute.class("upload-body")], [
+                    html.h3([], [element.text("Fetch metadata")]),
+                    lookup_panel.view(
+                      st,
+                      "Apply metadata",
+                      lookup_panel.Handlers(
+                        on_query: h.on_enrich_query,
+                        on_search: h.on_enrich_search,
+                        on_select: h.on_enrich_apply,
+                      ),
+                    ),
+                  ]),
+                ])
+              None -> element.none()
+            },
             case d.description {
               Some(desc) ->
                 html.p([attribute.class("detail-desc")], [element.text(desc)])

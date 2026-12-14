@@ -138,13 +138,17 @@ let router ~assets ~(ctx : Catalogue_api.ctx) =
               Dream.get "/me" Account_api.me;
               Dream.get "/dashboard" Catalogue_api.dashboard;
               Dream.get "/books" Catalogue_api.list_books;
+              Dream.post "/books" (Catalogue_api.create_book ctx);
               Dream.get "/books/:id" Catalogue_api.get_book;
               Dream.patch "/books/:id" Catalogue_api.patch_book;
               Dream.delete "/books/:id" Catalogue_api.delete_book;
+              Dream.post "/books/:id/enrich" (Catalogue_api.enrich_book ctx);
               Dream.post "/books/:id/series/from-folder"
                 Catalogue_api.apply_series_from_folder;
               Dream.get "/books/:id/cover" (Catalogue_api.get_cover ctx);
               Dream.get "/books/:id/files/:file_id" (Catalogue_api.download_file ctx);
+              Dream.post "/lookup" (Catalogue_api.lookup_books ctx);
+              Dream.get "/lookup/cover" (Catalogue_api.lookup_cover ctx);
               Dream.post "/series/from-folders"
                 Catalogue_api.apply_all_series_from_folders;
               Dream.get "/authors" Catalogue_api.list_authors;
@@ -157,8 +161,8 @@ let router ~assets ~(ctx : Catalogue_api.ctx) =
               Dream.delete "/library/excluded/:sha256" Catalogue_api.restore_excluded;
               Dream.get "/events" Catalogue_api.list_events;
               Dream.post "/events/seen" Catalogue_api.mark_events_seen;
-              Dream.get "/settings/library" Catalogue_api.get_library_settings;
-              Dream.put "/settings/library" Catalogue_api.put_library_settings;
+              Dream.get "/settings/library" (Catalogue_api.get_library_settings ctx);
+              Dream.put "/settings/library" (Catalogue_api.put_library_settings ctx);
               Dream.get "/settings/naming" Catalogue_api.get_naming_settings;
               Dream.put "/settings/naming" Catalogue_api.put_naming_settings;
               Dream.post "/settings/naming/preview" Catalogue_api.preview_naming_settings;
@@ -170,12 +174,12 @@ let router ~assets ~(ctx : Catalogue_api.ctx) =
     ]
 
 let app ?(library_dir = "") ?(covers_dir = "") ?coordinator ?(staleness_seconds = 120)
-    ~assets ~secret ~database_path =
+    ?hardcover_token ?(fetcher = Lookup.default_fetcher) ~assets ~secret ~database_path =
   let coordinator =
     match coordinator with Some c -> c | None -> Library.Coordinator.create ()
   in
   let ctx : Catalogue_api.ctx =
-    { library_dir; covers_dir; database_path; coordinator; staleness_seconds }
+    { library_dir; covers_dir; database_path; coordinator; staleness_seconds; hardcover_token; fetcher }
   in
   Dream.logger @@ security_headers @@ Dream.set_secret secret
   @@ Dream.sql_pool ~post_connect:Db.configure

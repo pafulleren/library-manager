@@ -394,5 +394,6 @@ let () =
       ("naming", Test_naming.tests);
       ("epub", Test_epub.tests);
       ("library", Test_library.tests);
+      ("lookup", Test_lookup.tests);
       ("catalogue_api", Test_catalogue_api.tests);
     ]

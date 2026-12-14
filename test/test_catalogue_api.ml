@@ -279,7 +279,48 @@ let test_events_and_naming_settings () =
   Alcotest.(check string) "normalised genres_dir" "Genres"
     (json_body r_lib_ok |> member "genres_dir" |> to_string);
   let j_lib1 = json_body (get t "/api/settings/library") in
-  Alcotest.(check string) "persisted genres_dir" "Genres" (j_lib1 |> member "genres_dir" |> to_string)
+  Alcotest.(check string) "persisted genres_dir" "Genres" (j_lib1 |> member "genres_dir" |> to_string);
+  Alcotest.(check bool) "hardcover initially false" false
+    (j_lib1 |> member "hardcover_configured" |> to_bool);
+
+  (* Hardcover token: write-only, never echoed, preserved when updating genres_dir *)
+  let r_tok = put t "/api/settings/library" {|{"hardcover_token":"secret_token_123"}|} in
+  Alcotest.check status "save token 200" `OK (Dream.status r_tok);
+  let tok_body = body r_tok in
+  Alcotest.(check bool) "token not echoed" false (String.contains tok_body '3' && String.length tok_body > 0 && (try ignore (Str.search_forward (Str.regexp_string "secret_token_123") tok_body 0); true with Not_found -> false));
+  let j_tok = Yojson.Safe.from_string tok_body in
+  Alcotest.(check bool) "hardcover configured" true (j_tok |> member "hardcover_configured" |> to_bool);
+  Alcotest.(check string) "hardcover source settings" "settings"
+    (j_tok |> member "hardcover_source" |> to_string);
+  let j_after_genres =
+    json_body (put t "/api/settings/library" {|{"genres_dir":"MyGenres"}|})
+  in
+  Alcotest.(check bool) "token preserved on genres update" true
+    (j_after_genres |> member "hardcover_configured" |> to_bool);
+
+  (* Create metadata-only book and enrich it *)
+  let r_create =
+    post t "/api/books"
+      {|{"title":"Dune","authors":["Frank Herbert"],"series":"Dune Chronicles","series_index":1,"isbn13":"9780441172719","source":"hardcover"}|}
+  in
+  Alcotest.check status "create 201" `Created (Dream.status r_create);
+  let j_created = json_body r_create in
+  let new_id = j_created |> member "id" |> to_int in
+  Alcotest.(check string) "created title" "Dune" (j_created |> member "title" |> to_string);
+  Alcotest.(check (list string)) "created files empty" []
+    (j_created |> member "files" |> to_list |> List.map to_string);
+
+  let r_enrich =
+    post t (Printf.sprintf "/api/books/%d/enrich" new_id)
+      {|{"title":"Dune (Deluxe)","authors":["Frank Herbert"],"description":"Expanded blurb.","page_count":688,"source":"hardcover"}|}
+  in
+  Alcotest.check status "enrich 200" `OK (Dream.status r_enrich);
+  let j_enriched = json_body r_enrich in
+  Alcotest.(check string) "enriched title" "Dune (Deluxe)"
+    (j_enriched |> member "title" |> to_string);
+  Alcotest.(check string) "enriched description" "Expanded blurb."
+    (j_enriched |> member "description" |> to_string);
+  Alcotest.(check int) "enriched pages" 688 (j_enriched |> member "page_count" |> to_int)
 
 let tests =
   [

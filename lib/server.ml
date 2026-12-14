@@ -53,4 +53,5 @@ let start ~assets (config : Config.t) =
           Lwt.return_unit));
   Dream.run ~interface:config.host ~port:config.port
     (Web.app ~library_dir:config.library_dir ~covers_dir ~coordinator
-       ~staleness_seconds:config.scan_staleness ~assets ~secret ~database_path)
+       ~staleness_seconds:config.scan_staleness ?hardcover_token:config.hardcover_token ~assets
+       ~secret ~database_path)

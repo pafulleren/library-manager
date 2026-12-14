@@ -24,6 +24,7 @@ import pages/dashboard
 import pages/settings
 import route.{type BrowseTab, type Route}
 import rsvp
+import ui/lookup_panel
 import ui/scaffold
 
 pub fn main() -> Nil {
@@ -74,6 +75,7 @@ type Model {
     browse: browse.State,
     book_detail: Option(api.BookDetail),
     confirm_delete: Bool,
+    enrich: Option(lookup_panel.State),
     edit_form: Option(book.EditForm),
     settings: settings.State,
     events: List(api.LibraryEvent),
@@ -81,6 +83,7 @@ type Model {
     events_open: Bool,
     uploading: Bool,
     upload_status: Option(UploadStatus),
+    add_lookup: lookup_panel.State,
   )
 }
 
@@ -105,6 +108,7 @@ fn init(_: Nil) -> #(Model, Effect(Msg)) {
       browse: browse.empty(),
       book_detail: None,
       confirm_delete: False,
+      enrich: None,
       edit_form: None,
       settings: settings.empty(),
       events: [],
@@ -112,6 +116,7 @@ fn init(_: Nil) -> #(Model, Effect(Msg)) {
       events_open: False,
       uploading: False,
       upload_status: None,
+      add_lookup: lookup_panel.empty(),
     ),
     effect.batch([
       modem.init(fn(u) { RouteChanged(route.from_uri(u)) }),
@@ -166,9 +171,22 @@ type Msg {
   UserSavedBookForm
   ApiReturnedSavedBook(Result(api.BookDetail, api.ApiError))
 
-  // Upload
+  // Upload & Add lookup
   UserClickedUpload
   ApiReturnedUpload(Result(api.UploadResult, api.ApiError))
+  UserEditedAddLookupQuery(String)
+  UserSubmittedAddLookup
+  ApiReturnedAddLookup(Result(api.LookupResponse, api.ApiError))
+  UserSelectedAddCandidate(api.LookupCandidate)
+  ApiReturnedCreatedBook(Result(api.BookDetail, api.ApiError))
+
+  // Book enrich lookup
+  UserToggledEnrich
+  UserEditedEnrichQuery(String)
+  UserSubmittedEnrich
+  ApiReturnedEnrichLookup(Result(api.LookupResponse, api.ApiError))
+  UserSelectedEnrichCandidate(api.LookupCandidate)
+  ApiReturnedEnrichedBook(Result(api.BookDetail, api.ApiError))
 
   // Notifications
   UserToggledEvents
@@ -178,10 +196,14 @@ type Msg {
   ApiReturnedMarkEventsSeen(Result(Nil, api.ApiError))
 
   // Settings
-  ApiReturnedLibrarySettings(Result(String, api.ApiError))
+  ApiReturnedLibrarySettings(Result(api.LibrarySettings, api.ApiError))
   UserEditedGenresDir(String)
   UserClickedSaveLibrarySettings
-  ApiReturnedSavedLibrarySettings(Result(String, api.ApiError))
+  ApiReturnedSavedLibrarySettings(Result(api.LibrarySettings, api.ApiError))
+  UserEditedHardcoverToken(String)
+  UserClickedSaveHardcoverToken
+  UserClickedClearHardcoverToken
+  ApiReturnedSavedHardcoverToken(Result(api.LibrarySettings, api.ApiError))
   ApiReturnedNaming(Result(api.NamingPatterns, api.ApiError))
   UserEditedFolderPatterns(String)
   UserEditedFilePatterns(String)
@@ -499,6 +521,196 @@ fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
       effect.none(),
     )
 
+    // Add lookup
+    UserEditedAddLookupQuery(query) -> #(
+      Model(
+        ..model,
+        add_lookup: lookup_panel.State(..model.add_lookup, query:, error: None),
+      ),
+      effect.none(),
+    )
+    UserSubmittedAddLookup ->
+      case string.trim(model.add_lookup.query) {
+        "" -> #(
+          Model(
+            ..model,
+            add_lookup: lookup_panel.State(
+              ..model.add_lookup,
+              error: Some("Enter an ISBN, title, or author."),
+            ),
+          ),
+          effect.none(),
+        )
+        q -> #(
+          Model(
+            ..model,
+            add_lookup: lookup_panel.State(
+              ..model.add_lookup,
+              searching: True,
+              error: None,
+              warning: None,
+            ),
+          ),
+          api.lookup_books(q, ApiReturnedAddLookup),
+        )
+      }
+    ApiReturnedAddLookup(Ok(resp)) -> #(
+      Model(
+        ..model,
+        add_lookup: lookup_panel.State(
+          ..model.add_lookup,
+          searching: False,
+          results: Some(resp.results),
+          warning: resp.warning,
+          error: None,
+        ),
+      ),
+      effect.none(),
+    )
+    ApiReturnedAddLookup(Error(err)) -> #(
+      Model(
+        ..model,
+        add_lookup: lookup_panel.State(
+          ..model.add_lookup,
+          searching: False,
+          error: Some(api.message(err)),
+        ),
+      ),
+      effect.none(),
+    )
+    UserSelectedAddCandidate(cand) -> #(
+      Model(
+        ..model,
+        add_lookup: lookup_panel.State(..model.add_lookup, applying: True),
+      ),
+      api.create_book(cand, ApiReturnedCreatedBook),
+    )
+    ApiReturnedCreatedBook(Ok(detail)) -> {
+      let model =
+        Model(
+          ..model,
+          add_lookup: lookup_panel.empty(),
+          book_detail: Some(detail),
+        )
+      let #(m2, eff) = enter_route(model, route.Book(detail.id), push: True)
+      #(m2, effect.batch([eff, snackbar("Added " <> detail.title)]))
+    }
+    ApiReturnedCreatedBook(Error(err)) ->
+      handle_api_error(
+        Model(
+          ..model,
+          add_lookup: lookup_panel.State(..model.add_lookup, applying: False),
+        ),
+        err,
+      )
+
+    // Book enrich lookup
+    UserToggledEnrich ->
+      case model.enrich {
+        Some(_) -> #(Model(..model, enrich: None), effect.none())
+        None -> {
+          let initial_q = case model.book_detail {
+            Some(d) -> option.unwrap(d.isbn13, d.title)
+            None -> ""
+          }
+          #(
+            Model(..model, enrich: Some(lookup_panel.with_query(initial_q))),
+            effect.none(),
+          )
+        }
+      }
+    UserEditedEnrichQuery(query) ->
+      case model.enrich {
+        Some(st) -> #(
+          Model(..model, enrich: Some(lookup_panel.State(..st, query:, error: None))),
+          effect.none(),
+        )
+        None -> #(model, effect.none())
+      }
+    UserSubmittedEnrich ->
+      case model.enrich {
+        Some(st) ->
+          case string.trim(st.query) {
+            "" -> #(
+              Model(
+                ..model,
+                enrich: Some(lookup_panel.State(
+                  ..st,
+                  error: Some("Enter an ISBN, title, or author."),
+                )),
+              ),
+              effect.none(),
+            )
+            q -> #(
+              Model(
+                ..model,
+                enrich: Some(lookup_panel.State(
+                  ..st,
+                  searching: True,
+                  error: None,
+                  warning: None,
+                )),
+              ),
+              api.lookup_books(q, ApiReturnedEnrichLookup),
+            )
+          }
+        None -> #(model, effect.none())
+      }
+    ApiReturnedEnrichLookup(Ok(resp)) ->
+      case model.enrich {
+        Some(st) -> #(
+          Model(
+            ..model,
+            enrich: Some(lookup_panel.State(
+              ..st,
+              searching: False,
+              results: Some(resp.results),
+              warning: resp.warning,
+              error: None,
+            )),
+          ),
+          effect.none(),
+        )
+        None -> #(model, effect.none())
+      }
+    ApiReturnedEnrichLookup(Error(err)) ->
+      case model.enrich {
+        Some(st) -> #(
+          Model(
+            ..model,
+            enrich: Some(lookup_panel.State(
+              ..st,
+              searching: False,
+              error: Some(api.message(err)),
+            )),
+          ),
+          effect.none(),
+        )
+        None -> #(model, effect.none())
+      }
+    UserSelectedEnrichCandidate(cand) ->
+      case model.route, model.enrich {
+        route.Book(id), Some(st) -> #(
+          Model(
+            ..model,
+            enrich: Some(lookup_panel.State(..st, applying: True)),
+          ),
+          api.enrich_book(id, cand, ApiReturnedEnrichedBook),
+        )
+        _, _ -> #(model, effect.none())
+      }
+    ApiReturnedEnrichedBook(Ok(detail)) -> #(
+      Model(..model, book_detail: Some(detail), enrich: None),
+      snackbar("Updated metadata for " <> detail.title),
+    )
+    ApiReturnedEnrichedBook(Error(err)) -> {
+      let enrich = case model.enrich {
+        Some(st) -> Some(lookup_panel.State(..st, applying: False))
+        None -> None
+      }
+      handle_api_error(Model(..model, enrich:), err)
+    }
+
     // Notifications
     UserToggledEvents -> {
       let open = !model.events_open
@@ -526,14 +738,10 @@ fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
     ApiReturnedMarkEventsSeen(Error(err)) -> handle_api_error(model, err)
 
     // Settings
-    ApiReturnedLibrarySettings(Ok(genres_dir)) -> #(
+    ApiReturnedLibrarySettings(Ok(s)) -> #(
       Model(
         ..model,
-        settings: settings.State(
-          ..model.settings,
-          genres_dir:,
-          library_error: None,
-        ),
+        settings: settings.from_library_settings(model.settings, s),
       ),
       effect.none(),
     )
@@ -563,19 +771,78 @@ fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
         ApiReturnedSavedLibrarySettings,
       ),
     )
-    ApiReturnedSavedLibrarySettings(Ok(genres_dir)) -> #(
+    ApiReturnedSavedLibrarySettings(Ok(s)) -> #(
       Model(
         ..model,
         settings: settings.State(
-          ..model.settings,
-          genres_dir:,
+          ..settings.from_library_settings(model.settings, s),
           saving_library: False,
-          library_error: None,
         ),
       ),
       snackbar("Saved library settings — scan to refresh collections."),
     )
     ApiReturnedSavedLibrarySettings(Error(err)) -> #(
+      Model(
+        ..model,
+        settings: settings.State(
+          ..model.settings,
+          saving_library: False,
+          library_error: Some(api.message(err)),
+        ),
+      ),
+      effect.none(),
+    )
+    UserEditedHardcoverToken(hardcover_token_input) -> #(
+      Model(
+        ..model,
+        settings: settings.State(
+          ..model.settings,
+          hardcover_token_input:,
+          library_error: None,
+        ),
+      ),
+      effect.none(),
+    )
+    UserClickedSaveHardcoverToken -> #(
+      Model(
+        ..model,
+        settings: settings.State(
+          ..model.settings,
+          saving_library: True,
+          library_error: None,
+        ),
+      ),
+      api.save_hardcover_token(
+        model.settings.hardcover_token_input,
+        ApiReturnedSavedHardcoverToken,
+      ),
+    )
+    UserClickedClearHardcoverToken -> #(
+      Model(
+        ..model,
+        settings: settings.State(
+          ..model.settings,
+          saving_library: True,
+          library_error: None,
+        ),
+      ),
+      api.save_hardcover_token("", ApiReturnedSavedHardcoverToken),
+    )
+    ApiReturnedSavedHardcoverToken(Ok(s)) -> #(
+      Model(
+        ..model,
+        settings: settings.State(
+          ..settings.from_library_settings(model.settings, s),
+          hardcover_token_input: "",
+          saving_library: False,
+        ),
+      ),
+      snackbar(case s.hardcover_configured {
+        True -> "Saved Hardcover API token."
+        False -> "Cleared Hardcover API token."
+      }),
+    )
+    ApiReturnedSavedHardcoverToken(Error(err)) -> #(
       Model(
         ..model,
         settings: settings.State(
@@ -723,6 +990,7 @@ fn enter_route(
       last_browse:,
       events_open: False,
       confirm_delete: False,
+      enrich: None,
     )
   let nav_eff = case push {
     True -> modem.push(route.to_path(new_route), None, None)
@@ -1152,9 +1420,14 @@ fn view_page(model: Model, user: api.User) -> Element(Msg) {
       book.view_detail(
         model.book_detail,
         model.confirm_delete,
+        model.enrich,
         book.DetailHandlers(
           on_back: UserNavigated(route.Browse(model.last_browse)),
           on_edit: fn(id) { UserNavigated(route.EditBook(id)) },
+          on_toggle_enrich: UserToggledEnrich,
+          on_enrich_query: UserEditedEnrichQuery,
+          on_enrich_search: UserSubmittedEnrich,
+          on_enrich_apply: UserSelectedEnrichCandidate,
           on_apply_folder_series: UserClickedApplyFolderSeries,
           on_request_delete: UserRequestedDelete,
           on_cancel_delete: UserCancelledDelete,
@@ -1189,6 +1462,9 @@ fn view_page(model: Model, user: api.User) -> Element(Msg) {
           on_sign_out: UserClickedSignOut,
           on_genres_dir: UserEditedGenresDir,
           on_save_library: UserClickedSaveLibrarySettings,
+          on_hardcover_token: UserEditedHardcoverToken,
+          on_save_hardcover_token: UserClickedSaveHardcoverToken,
+          on_clear_hardcover_token: UserClickedClearHardcoverToken,
           on_folder_text: UserEditedFolderPatterns,
           on_file_text: UserEditedFilePatterns,
           on_preview: UserClickedPreviewNaming,
@@ -1208,6 +1484,27 @@ fn view_page(model: Model, user: api.User) -> Element(Msg) {
 
 fn view_add(model: Model) -> Element(Msg) {
   html.div([attribute.class("page-stack add-page")], [
+    card.new()
+      |> card.variant(card_variant.Outlined)
+      |> card.render([attribute.class("upload-card")], [
+        html.div([card.slot(card.Content), attribute.class("upload-body")], [
+          html.h2([], [element.text("Add by ISBN or title")]),
+          html.p([attribute.class("muted")], [
+            element.text(
+              "Look up a book via Hardcover or Open Library and add it as a metadata-only entry.",
+            ),
+          ]),
+          lookup_panel.view(
+            model.add_lookup,
+            "Add to library",
+            lookup_panel.Handlers(
+              on_query: UserEditedAddLookupQuery,
+              on_search: UserSubmittedAddLookup,
+              on_select: UserSelectedAddCandidate,
+            ),
+          ),
+        ]),
+      ]),
     card.new()
       |> card.variant(card_variant.Outlined)
       |> card.render([attribute.class("upload-card")], [

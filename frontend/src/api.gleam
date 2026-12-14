@@ -362,6 +362,40 @@ pub type NamingPreview {
   )
 }
 
+pub type LibrarySettings {
+  LibrarySettings(
+    genres_dir: String,
+    hardcover_configured: Bool,
+    hardcover_source: String,
+  )
+}
+
+pub type LookupCandidate {
+  LookupCandidate(
+    title: String,
+    subtitle: Option(String),
+    authors: List(String),
+    description: Option(String),
+    publisher: Option(String),
+    published: Option(String),
+    language: Option(String),
+    isbn13: Option(String),
+    page_count: Option(Int),
+    series: Option(String),
+    series_index: Option(Float),
+    cover_url: Option(String),
+    source: String,
+  )
+}
+
+pub type LookupResponse {
+  LookupResponse(
+    results: List(LookupCandidate),
+    provider: String,
+    warning: Option(String),
+  )
+}
+
 // DECODERS --------------------------------------------------------------------
 
 pub fn book_summary_decoder() -> decode.Decoder(BookSummary) {
@@ -843,23 +877,156 @@ pub fn restore_excluded(
   )
 }
 
-fn genres_dir_decoder() -> decode.Decoder(String) {
+fn library_settings_decoder() -> decode.Decoder(LibrarySettings) {
   use genres_dir <- decode.field("genres_dir", decode.string)
-  decode.success(genres_dir)
+  use hardcover_configured <- decode.field("hardcover_configured", decode.bool)
+  use hardcover_source <- decode.field("hardcover_source", decode.string)
+  decode.success(LibrarySettings(
+    genres_dir:,
+    hardcover_configured:,
+    hardcover_source:,
+  ))
+}
+
+pub fn lookup_candidate_decoder() -> decode.Decoder(LookupCandidate) {
+  use title <- decode.field("title", decode.string)
+  use subtitle <- decode.field("subtitle", decode.optional(decode.string))
+  use authors <- decode.field("authors", decode.list(decode.string))
+  use description <- decode.field("description", decode.optional(decode.string))
+  use publisher <- decode.field("publisher", decode.optional(decode.string))
+  use published <- decode.field("published", decode.optional(decode.string))
+  use language <- decode.field("language", decode.optional(decode.string))
+  use isbn13 <- decode.field("isbn13", decode.optional(decode.string))
+  use page_count <- decode.field("page_count", decode.optional(decode.int))
+  use series <- decode.field("series", decode.optional(decode.string))
+  use series_index <- decode.field("series_index", decode.optional(float_or_int()))
+  use cover_url <- decode.field("cover_url", decode.optional(decode.string))
+  use source <- decode.field("source", decode.string)
+  decode.success(LookupCandidate(
+    title:,
+    subtitle:,
+    authors:,
+    description:,
+    publisher:,
+    published:,
+    language:,
+    isbn13:,
+    page_count:,
+    series:,
+    series_index:,
+    cover_url:,
+    source:,
+  ))
+}
+
+fn lookup_response_decoder() -> decode.Decoder(LookupResponse) {
+  use results <- decode.field("results", decode.list(lookup_candidate_decoder()))
+  use provider <- decode.field("provider", decode.string)
+  use warning <- decode.field("warning", decode.optional(decode.string))
+  decode.success(LookupResponse(results:, provider:, warning:))
+}
+
+fn opt_string_json(opt: Option(String)) -> json.Json {
+  case opt {
+    Some(s) -> json.string(s)
+    None -> json.null()
+  }
+}
+
+fn opt_int_json(opt: Option(Int)) -> json.Json {
+  case opt {
+    Some(i) -> json.int(i)
+    None -> json.null()
+  }
+}
+
+fn opt_float_json(opt: Option(Float)) -> json.Json {
+  case opt {
+    Some(f) -> json.float(f)
+    None -> json.null()
+  }
+}
+
+fn candidate_to_json(c: LookupCandidate) -> json.Json {
+  json.object([
+    #("title", json.string(c.title)),
+    #("subtitle", opt_string_json(c.subtitle)),
+    #("authors", json.array(c.authors, json.string)),
+    #("description", opt_string_json(c.description)),
+    #("publisher", opt_string_json(c.publisher)),
+    #("published", opt_string_json(c.published)),
+    #("language", opt_string_json(c.language)),
+    #("isbn13", opt_string_json(c.isbn13)),
+    #("page_count", opt_int_json(c.page_count)),
+    #("series", opt_string_json(c.series)),
+    #("series_index", opt_float_json(c.series_index)),
+    #("cover_url", opt_string_json(c.cover_url)),
+    #("source", json.string(c.source)),
+  ])
 }
 
 pub fn get_library_settings(
-  handler: fn(Result(String, ApiError)) -> msg,
+  handler: fn(Result(LibrarySettings, ApiError)) -> msg,
 ) -> Effect(msg) {
-  rsvp.get("/api/settings/library", expect(genres_dir_decoder(), handler))
+  rsvp.get(
+    "/api/settings/library",
+    expect(library_settings_decoder(), handler),
+  )
 }
 
 pub fn save_library_settings(
   genres_dir: String,
-  handler: fn(Result(String, ApiError)) -> msg,
+  handler: fn(Result(LibrarySettings, ApiError)) -> msg,
 ) -> Effect(msg) {
   let body = json.object([#("genres_dir", json.string(genres_dir))])
-  rsvp.put("/api/settings/library", body, expect(genres_dir_decoder(), handler))
+  rsvp.put(
+    "/api/settings/library",
+    body,
+    expect(library_settings_decoder(), handler),
+  )
+}
+
+pub fn save_hardcover_token(
+  token: String,
+  handler: fn(Result(LibrarySettings, ApiError)) -> msg,
+) -> Effect(msg) {
+  let body = json.object([#("hardcover_token", json.string(token))])
+  rsvp.put(
+    "/api/settings/library",
+    body,
+    expect(library_settings_decoder(), handler),
+  )
+}
+
+pub fn lookup_books(
+  query: String,
+  handler: fn(Result(LookupResponse, ApiError)) -> msg,
+) -> Effect(msg) {
+  let body = json.object([#("query", json.string(query))])
+  rsvp.post("/api/lookup", body, expect(lookup_response_decoder(), handler))
+}
+
+pub fn create_book(
+  candidate: LookupCandidate,
+  handler: fn(Result(BookDetail, ApiError)) -> msg,
+) -> Effect(msg) {
+  rsvp.post(
+    "/api/books",
+    candidate_to_json(candidate),
+    expect(book_detail_decoder(), handler),
+  )
+}
+
+pub fn enrich_book(
+  book_id: Int,
+  candidate: LookupCandidate,
+  handler: fn(Result(BookDetail, ApiError)) -> msg,
+) -> Effect(msg) {
+  rsvp.post(
+    "/api/books/" <> int.to_string(book_id) <> "/enrich",
+    candidate_to_json(candidate),
+    expect(book_detail_decoder(), handler),
+  )
 }
 
 pub fn get_naming(

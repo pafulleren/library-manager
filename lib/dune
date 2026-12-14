@@ -13,6 +13,8 @@
   magic-mime
   yojson
   uri
+  cohttp
+  cohttp-lwt-unix
   zipc
   xmlm
   str

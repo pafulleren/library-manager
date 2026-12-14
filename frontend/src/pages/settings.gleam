@@ -21,6 +21,9 @@ import ui/book_card
 pub type State {
   State(
     genres_dir: String,
+    hardcover_configured: Bool,
+    hardcover_source: String,
+    hardcover_token_input: String,
     library_error: Option(String),
     saving_library: Bool,
     folder_text: String,
@@ -35,6 +38,9 @@ pub type State {
 pub fn empty() -> State {
   State(
     genres_dir: "",
+    hardcover_configured: False,
+    hardcover_source: "none",
+    hardcover_token_input: "",
     library_error: None,
     saving_library: False,
     folder_text: "",
@@ -43,6 +49,19 @@ pub fn empty() -> State {
     error: None,
     saving: False,
     excluded: [],
+  )
+}
+
+pub fn from_library_settings(
+  state: State,
+  s: api.LibrarySettings,
+) -> State {
+  State(
+    ..state,
+    genres_dir: s.genres_dir,
+    hardcover_configured: s.hardcover_configured,
+    hardcover_source: s.hardcover_source,
+    library_error: None,
   )
 }
 
@@ -72,6 +91,9 @@ pub type Handlers(msg) {
     on_sign_out: msg,
     on_genres_dir: fn(String) -> msg,
     on_save_library: msg,
+    on_hardcover_token: fn(String) -> msg,
+    on_save_hardcover_token: msg,
+    on_clear_hardcover_token: msg,
     on_folder_text: fn(String) -> msg,
     on_file_text: fn(String) -> msg,
     on_preview: msg,
@@ -138,6 +160,60 @@ pub fn view(user: User, state: State, h: Handlers(msg)) -> Element(msg) {
           ])
         None -> element.none()
       },
+      html.h3([], [element.text("Metadata lookup (Hardcover)")]),
+      html.p([attribute.class("muted")], [
+        element.text(case state.hardcover_source {
+          "settings" ->
+            "Hardcover API token is configured in Settings (Open Library is used as fallback)."
+          "env" ->
+            "Hardcover API token is configured via LIBRARY_MANAGER_HARDCOVER_TOKEN (Open Library is used as fallback)."
+          _ ->
+            "No Hardcover API token set — using Open Library. Add a token from hardcover.app/account/api for richer series metadata and covers."
+        }),
+      ]),
+      html.div([attribute.class("row")], [
+        form_field.new()
+          |> form_field.variant(form_field_variant.Outlined)
+          |> form_field.render([attribute.class("search-field")], [
+            html.label([form_field.slot(form_field.Label)], [
+              element.text(case state.hardcover_configured {
+                True -> "Replace Hardcover API token"
+                False -> "Hardcover API token"
+              }),
+            ]),
+            html.input([
+              attribute.type_("password"),
+              attribute.value(state.hardcover_token_input),
+              attribute.placeholder("Paste token from hardcover.app/account/api"),
+              attribute.disabled(state.saving_library),
+              event.on_input(h.on_hardcover_token),
+            ]),
+          ]),
+        button.new()
+          |> button.variant(button_variant.Tonal)
+          |> button.disabled(case
+            state.saving_library || string.trim(state.hardcover_token_input) == ""
+          {
+            True -> button.IsDisabled
+            False -> button.IsNotDisabled
+          })
+          |> button.render([event.on_click(h.on_save_hardcover_token)], [
+            element.text("Save token"),
+          ]),
+        case state.hardcover_source == "settings" {
+          True ->
+            button.new()
+            |> button.variant(button_variant.Text)
+            |> button.disabled(case state.saving_library {
+              True -> button.IsDisabled
+              False -> button.IsNotDisabled
+            })
+            |> button.render([event.on_click(h.on_clear_hardcover_token)], [
+              element.text("Clear"),
+            ])
+          False -> element.none()
+        },
+      ]),
     ]),
     html.section([attribute.class("section")], [
       html.h2([], [element.text("Naming patterns")]),

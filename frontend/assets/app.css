@@ -788,3 +788,69 @@ body {
     max-width: 180px;
   }
 }
+
+
+/* Phase 3: Metadata lookup & enrich */
+
+.lookup-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.lookup-results {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.lookup-item-inner {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+
+.lookup-thumb {
+  width: 68px;
+  flex-shrink: 0;
+  aspect-ratio: 2 / 3;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--md-sys-color-surface-container-highest);
+}
+
+.lookup-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.lookup-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.lookup-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lookup-desc {
+  margin: 4px 0;
+  font-size: 0.85rem;
+  color: var(--md-sys-color-on-surface-variant);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.enrich-card {
+  margin-top: 4px;
+}
