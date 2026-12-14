@@ -410,9 +410,45 @@ let test_rollback_on_crash () =
   Alcotest.(check int) "transaction rolled back: 0 books" 0 (count_books env);
   Alcotest.(check int) "0 files" 0 (List.length (all_files env))
 
+let test_genres_dir_setting () =
+  with_env @@ fun env ->
+  let series_dir = Filename.concat env.library_dir "Author/Earthsea" in
+  write_file (Filename.concat series_dir "book1.epub") (make_epub ~uid:"g1" "A Wizard of Earthsea");
+  (* Genres live inside Genres/<Genre>/<series symlink> *)
+  let fantasy_dir = Filename.concat env.library_dir "Genres/Fantasy" in
+  let scifi_dir = Filename.concat env.library_dir "Genres/Sci-Fi" in
+  let other_dir = Filename.concat env.library_dir "OtherLinks" in
+  Library.ensure_dir fantasy_dir;
+  Library.ensure_dir scifi_dir;
+  Library.ensure_dir other_dir;
+  Unix.symlink "../../Author/Earthsea" (Filename.concat fantasy_dir "Earthsea");
+  Unix.symlink "../../Author/Earthsea" (Filename.concat scifi_dir "Earthsea");
+  (* Symlink outside Genres/ should NOT create a collection when genres_dir is set *)
+  Unix.symlink "../Author/Earthsea" (Filename.concat other_dir "Earthsea");
+
+  (* Set genres_dir = "Genres" *)
+  let res =
+    Lwt_main.run (Db.with_connection env.db_path (fun db -> Books.save_genres_dir db "Genres/"))
+  in
+  Alcotest.(check (result string string)) "normalised genres_dir" (Ok "Genres") res;
+
+  let r = scan env () in
+  Alcotest.(check int) "1 book added" 1 r.added;
+  let _, book_id, _, _ = List.hd (all_files env) in
+  Alcotest.(check (list string)) "genres from Genres/<Genre>" [ "Fantasy"; "Sci-Fi" ]
+    (collections_for_book env book_id);
+
+  (* Scoped scan under Genres/Fantasy still sees Fantasy *)
+  let walked = Library.walk ~library_dir:env.library_dir ~genres_dir:"Genres" ~folder:"Genres/Fantasy" () in
+  Alcotest.(check int) "scoped walk finds 1 file" 1 (List.length walked.files);
+  let f = List.hd walked.files in
+  Alcotest.(check (list string)) "scoped collection is Fantasy" [ "Fantasy" ]
+    (Library.StringSet.elements f.collections)
+
 let tests =
   [
     Alcotest.test_case "symlinks and collections" `Quick test_symlinks_and_collections;
+    Alcotest.test_case "genres_dir setting" `Quick test_genres_dir_setting;
     Alcotest.test_case "symlink loop and broken link" `Quick test_symlink_loop_and_broken_link;
     Alcotest.test_case "move and whole-library relocation" `Quick
       test_move_and_whole_library_relocation;

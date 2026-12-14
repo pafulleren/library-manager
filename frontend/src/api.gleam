@@ -843,6 +843,25 @@ pub fn restore_excluded(
   )
 }
 
+fn genres_dir_decoder() -> decode.Decoder(String) {
+  use genres_dir <- decode.field("genres_dir", decode.string)
+  decode.success(genres_dir)
+}
+
+pub fn get_library_settings(
+  handler: fn(Result(String, ApiError)) -> msg,
+) -> Effect(msg) {
+  rsvp.get("/api/settings/library", expect(genres_dir_decoder(), handler))
+}
+
+pub fn save_library_settings(
+  genres_dir: String,
+  handler: fn(Result(String, ApiError)) -> msg,
+) -> Effect(msg) {
+  let body = json.object([#("genres_dir", json.string(genres_dir))])
+  rsvp.put("/api/settings/library", body, expect(genres_dir_decoder(), handler))
+}
+
 pub fn get_naming(
   handler: fn(Result(NamingPatterns, ApiError)) -> msg,
 ) -> Effect(msg) {

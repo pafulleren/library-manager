@@ -159,7 +159,27 @@ let rel_to_root ~real_root real_path =
     Some (String.sub real_path (String.length prefix) (String.length real_path - String.length prefix))
   else None
 
-let walk ~library_dir ?(folder = "") () =
+let collection_of ~genres_dir ~entry_rel ~rel_path ~entry_via_link ~entry_top =
+  if genres_dir = "" then
+    if entry_via_link then
+      match entry_top with
+      | Some col when not (String.starts_with ~prefix:(col ^ "/") rel_path) -> Some col
+      | _ -> None
+    else None
+  else
+    let prefix = genres_dir ^ "/" in
+    if String.starts_with ~prefix entry_rel then
+      let rest =
+        String.sub entry_rel (String.length prefix)
+          (String.length entry_rel - String.length prefix)
+      in
+      match String.split_on_char '/' rest with
+      | genre :: _ :: _ when genre <> "" -> Some genre
+      | _ -> None
+    else None
+
+let walk ~library_dir ?(genres_dir = "") ?(folder = "") () =
+  let genres_dir = normalise_folder genres_dir in
   let folder = normalise_folder folder in
   if not (Sys.file_exists library_dir) then { files = []; broken_links = [] }
   else
@@ -222,12 +242,8 @@ let walk ~library_dir ?(folder = "") () =
                             | None -> entry_rel
                           in
                           let collection =
-                            if entry_via_link then
-                              match entry_top with
-                              | Some col when not (String.starts_with ~prefix:(col ^ "/") rel_path) ->
-                                  Some col
-                              | _ -> None
-                            else None
+                            collection_of ~genres_dir ~entry_rel ~rel_path ~entry_via_link
+                              ~entry_top
                           in
                           add_file ~rel_path ~abs_path:real_file
                             ~size:stat.Unix.st_size
@@ -495,6 +511,9 @@ module Q = struct
   let update_book_opt_float col =
     (t2 (option float) int ->. unit) ~oneshot:true
       (Printf.sprintf "UPDATE books SET %s = ?, updated_at = datetime('now') WHERE id = ?" col)
+
+  let get_setting =
+    (string ->? string) "SELECT value FROM settings WHERE key = ?"
 
   let insert_event =
     (t3 string (option int) string ->. unit)
@@ -927,8 +946,15 @@ let reconcile ((module C : Caqti_lwt.CONNECTION) as db) ~library_dir ~covers_dir
       let* _ = C.rollback () in
       Lwt.fail exn)
 
+let get_genres_dir (module C : Caqti_lwt.CONNECTION) =
+  let+ v = ok (C.find_opt Q.get_setting "genres_dir") in
+  match v with
+  | None -> ""
+  | Some s -> ( try normalise_folder (String.trim s) with Invalid_argument _ -> "")
+
 let scan db ~library_dir ~covers_dir ?(folder = "") () =
-  let walked = walk ~library_dir ~folder () in
+  let* genres_dir = get_genres_dir db in
+  let walked = walk ~library_dir ~genres_dir ~folder () in
   reconcile db ~library_dir ~covers_dir ~folder walked
 
 (* Staleness & single-flight coordinator ---------------------------------- *)

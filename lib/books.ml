@@ -428,6 +428,20 @@ let save_naming_patterns (module C : Caqti_lwt.CONNECTION) patterns =
       let* () = ok (C.exec Q.set_setting ("naming.file_patterns", encode patterns.file_patterns)) in
       Lwt.return (Ok patterns)
 
+let get_genres_dir db = Library.get_genres_dir db
+
+let save_genres_dir (module C : Caqti_lwt.CONNECTION) raw =
+  let trimmed = String.trim raw in
+  if String.starts_with ~prefix:"/" trimmed then
+    Lwt.return (Error "Genres directory must be a relative path inside the library folder")
+  else
+    match try Ok (Library.normalise_folder trimmed) with Invalid_argument _ -> Error () with
+    | Error () ->
+        Lwt.return (Error "Genres directory must not contain . or .. segments")
+    | Ok normalised ->
+        let* () = ok (C.exec Q.set_setting ("genres_dir", normalised)) in
+        Lwt.return (Ok normalised)
+
 (* Book summaries --------------------------------------------------------- *)
 
 let load_all_summaries (module C : Caqti_lwt.CONNECTION) =

@@ -265,7 +265,21 @@ let test_events_and_naming_settings () =
   in
   Alcotest.check status "save 200" `OK (Dream.status r_save);
   let j_bulk = json_body (post t "/api/series/from-folders" "{}") in
-  Alcotest.(check int) "bulk updated 1" 1 (j_bulk |> member "updated" |> to_int)
+  Alcotest.(check int) "bulk updated 1" 1 (j_bulk |> member "updated" |> to_int);
+
+  (* Library settings: genres_dir *)
+  let j_lib0 = json_body (get t "/api/settings/library") in
+  Alcotest.(check string) "default genres_dir empty" "" (j_lib0 |> member "genres_dir" |> to_string);
+  let r_lib_bad = put t "/api/settings/library" {|{"genres_dir":"../outside"}|} in
+  Alcotest.(check int) "traversal rejected 422" 422 (Dream.status_to_int (Dream.status r_lib_bad));
+  let r_lib_abs = put t "/api/settings/library" {|{"genres_dir":"/etc"}|} in
+  Alcotest.(check int) "absolute rejected 422" 422 (Dream.status_to_int (Dream.status r_lib_abs));
+  let r_lib_ok = put t "/api/settings/library" {|{"genres_dir":"Genres/"}|} in
+  Alcotest.check status "save genres_dir 200" `OK (Dream.status r_lib_ok);
+  Alcotest.(check string) "normalised genres_dir" "Genres"
+    (json_body r_lib_ok |> member "genres_dir" |> to_string);
+  let j_lib1 = json_body (get t "/api/settings/library") in
+  Alcotest.(check string) "persisted genres_dir" "Genres" (j_lib1 |> member "genres_dir" |> to_string)
 
 let tests =
   [

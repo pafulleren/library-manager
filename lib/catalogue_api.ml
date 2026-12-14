@@ -400,6 +400,20 @@ let restore_excluded request =
   let* () = Dream.sql request (fun db -> Books.restore_excluded db sha) in
   Dream.empty `No_Content
 
+(* Library settings ------------------------------------------------------- *)
+
+let get_library_settings request =
+  let* genres_dir = Dream.sql request Books.get_genres_dir in
+  Http.json (`Assoc [ ("genres_dir", `String genres_dir) ])
+
+let put_library_settings request =
+  Http.with_object request @@ fun fields ->
+  let genres_dir = Http.string_field fields "genres_dir" in
+  let* res = Dream.sql request (fun db -> Books.save_genres_dir db genres_dir) in
+  match res with
+  | Error msg -> Http.error ~code:422 ~extra:[ ("field", `String "genres_dir") ] msg
+  | Ok saved -> Http.json (`Assoc [ ("genres_dir", `String saved) ])
+
 (* Naming settings -------------------------------------------------------- *)
 
 let patterns_of_fields fields =

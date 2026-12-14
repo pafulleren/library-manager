@@ -13,11 +13,16 @@ import m3e/button
 import m3e/button_variant
 import m3e/card
 import m3e/card_variant
+import m3e/form_field
+import m3e/form_field_variant
 import m3e/icon
 import ui/book_card
 
 pub type State {
   State(
+    genres_dir: String,
+    library_error: Option(String),
+    saving_library: Bool,
     folder_text: String,
     file_text: String,
     preview: Option(NamingPreview),
@@ -29,6 +34,9 @@ pub type State {
 
 pub fn empty() -> State {
   State(
+    genres_dir: "",
+    library_error: None,
+    saving_library: False,
     folder_text: "",
     file_text: "",
     preview: None,
@@ -62,6 +70,8 @@ pub fn to_patterns(state: State) -> NamingPatterns {
 pub type Handlers(msg) {
   Handlers(
     on_sign_out: msg,
+    on_genres_dir: fn(String) -> msg,
+    on_save_library: msg,
     on_folder_text: fn(String) -> msg,
     on_file_text: fn(String) -> msg,
     on_preview: msg,
@@ -89,6 +99,45 @@ pub fn view(user: User, state: State, h: Handlers(msg)) -> Element(msg) {
             element.text("Sign out"),
           ]),
       ]),
+    ]),
+    html.section([attribute.class("section")], [
+      html.h2([], [element.text("Library")]),
+      html.p([attribute.class("muted")], [
+        element.text(
+          "Relative subfolder inside your library containing genre folders (e.g. \"Genres\" for Genres/Fantasy/<series>). Leave empty to use top-level symlinked folders.",
+        ),
+      ]),
+      html.div([attribute.class("row")], [
+        form_field.new()
+          |> form_field.variant(form_field_variant.Outlined)
+          |> form_field.render([attribute.class("search-field")], [
+            html.label([form_field.slot(form_field.Label)], [
+              element.text("Genres directory"),
+            ]),
+            html.input([
+              attribute.value(state.genres_dir),
+              attribute.placeholder("e.g. Genres"),
+              attribute.disabled(state.saving_library),
+              event.on_input(h.on_genres_dir),
+            ]),
+          ]),
+        button.new()
+          |> button.variant(button_variant.Filled)
+          |> button.disabled(case state.saving_library {
+            True -> button.IsDisabled
+            False -> button.IsNotDisabled
+          })
+          |> button.render([event.on_click(h.on_save_library)], [
+            element.text("Save"),
+          ]),
+      ]),
+      case state.library_error {
+        Some(err) ->
+          html.p([attribute.class("auth-error"), attribute.role("alert")], [
+            element.text(err),
+          ])
+        None -> element.none()
+      },
     ]),
     html.section([attribute.class("section")], [
       html.h2([], [element.text("Naming patterns")]),

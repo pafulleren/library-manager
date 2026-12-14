@@ -178,6 +178,10 @@ type Msg {
   ApiReturnedMarkEventsSeen(Result(Nil, api.ApiError))
 
   // Settings
+  ApiReturnedLibrarySettings(Result(String, api.ApiError))
+  UserEditedGenresDir(String)
+  UserClickedSaveLibrarySettings
+  ApiReturnedSavedLibrarySettings(Result(String, api.ApiError))
   ApiReturnedNaming(Result(api.NamingPatterns, api.ApiError))
   UserEditedFolderPatterns(String)
   UserEditedFilePatterns(String)
@@ -522,6 +526,66 @@ fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
     ApiReturnedMarkEventsSeen(Error(err)) -> handle_api_error(model, err)
 
     // Settings
+    ApiReturnedLibrarySettings(Ok(genres_dir)) -> #(
+      Model(
+        ..model,
+        settings: settings.State(
+          ..model.settings,
+          genres_dir:,
+          library_error: None,
+        ),
+      ),
+      effect.none(),
+    )
+    ApiReturnedLibrarySettings(Error(err)) -> handle_api_error(model, err)
+    UserEditedGenresDir(genres_dir) -> #(
+      Model(
+        ..model,
+        settings: settings.State(
+          ..model.settings,
+          genres_dir:,
+          library_error: None,
+        ),
+      ),
+      effect.none(),
+    )
+    UserClickedSaveLibrarySettings -> #(
+      Model(
+        ..model,
+        settings: settings.State(
+          ..model.settings,
+          saving_library: True,
+          library_error: None,
+        ),
+      ),
+      api.save_library_settings(
+        model.settings.genres_dir,
+        ApiReturnedSavedLibrarySettings,
+      ),
+    )
+    ApiReturnedSavedLibrarySettings(Ok(genres_dir)) -> #(
+      Model(
+        ..model,
+        settings: settings.State(
+          ..model.settings,
+          genres_dir:,
+          saving_library: False,
+          library_error: None,
+        ),
+      ),
+      snackbar("Saved library settings — scan to refresh collections."),
+    )
+    ApiReturnedSavedLibrarySettings(Error(err)) -> #(
+      Model(
+        ..model,
+        settings: settings.State(
+          ..model.settings,
+          saving_library: False,
+          library_error: Some(api.message(err)),
+        ),
+      ),
+      effect.none(),
+    )
     ApiReturnedNaming(Ok(p)) -> #(
       Model(..model, settings: settings.from_patterns(model.settings, p)),
       effect.none(),
@@ -723,6 +787,7 @@ fn load_route_data(model: Model, r: Route) -> #(Model, Effect(Msg)) {
     route.Settings -> #(
       model,
       effect.batch([
+        api.get_library_settings(ApiReturnedLibrarySettings),
         api.get_naming(ApiReturnedNaming),
         api.get_excluded(ApiReturnedExcluded),
       ]),
@@ -1122,6 +1187,8 @@ fn view_page(model: Model, user: api.User) -> Element(Msg) {
         model.settings,
         settings.Handlers(
           on_sign_out: UserClickedSignOut,
+          on_genres_dir: UserEditedGenresDir,
+          on_save_library: UserClickedSaveLibrarySettings,
           on_folder_text: UserEditedFolderPatterns,
           on_file_text: UserEditedFilePatterns,
           on_preview: UserClickedPreviewNaming,

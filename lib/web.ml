@@ -157,6 +157,8 @@ let router ~assets ~(ctx : Catalogue_api.ctx) =
               Dream.delete "/library/excluded/:sha256" Catalogue_api.restore_excluded;
               Dream.get "/events" Catalogue_api.list_events;
               Dream.post "/events/seen" Catalogue_api.mark_events_seen;
+              Dream.get "/settings/library" Catalogue_api.get_library_settings;
+              Dream.put "/settings/library" Catalogue_api.put_library_settings;
               Dream.get "/settings/naming" Catalogue_api.get_naming_settings;
               Dream.put "/settings/naming" Catalogue_api.put_naming_settings;
               Dream.post "/settings/naming/preview" Catalogue_api.preview_naming_settings;
