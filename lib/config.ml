@@ -51,3 +51,4 @@ let term =
 
 let database_path t = Filename.concat t.data_dir "library.db"
 let secret_path t = Filename.concat t.data_dir "secret"
+let covers_dir t = Filename.concat t.data_dir "covers"

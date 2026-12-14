@@ -391,4 +391,7 @@ let () =
           Alcotest.test_case "POST requires JSON" `Quick test_post_requires_json;
           Alcotest.test_case "session cookie flags" `Quick test_session_cookie_flags;
         ] );
+      ("naming", Test_naming.tests);
+      ("epub", Test_epub.tests);
+      ("library", Test_library.tests);
     ]
