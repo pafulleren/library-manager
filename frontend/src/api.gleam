@@ -2,9 +2,13 @@
 
 import gleam/dynamic/decode
 import gleam/http/response.{type Response}
+import gleam/int
 import gleam/json
+import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/string
+import gleam/uri
 import lustre/effect.{type Effect}
 import rsvp
 
@@ -83,6 +87,10 @@ fn expect_nothing(
   })
 }
 
+fn float_or_int() -> decode.Decoder(Float) {
+  decode.one_of(decode.float, [decode.int |> decode.map(int.to_float)])
+}
+
 // HEALTH ----------------------------------------------------------------------
 
 pub type Health {
@@ -133,7 +141,6 @@ pub fn session_decoder() -> decode.Decoder(SessionInfo) {
   decode.success(SessionInfo(user:, setup_needed:))
 }
 
-/// Who's signed in (if anyone) and whether first-run setup is needed.
 pub fn get_session(
   handler: fn(Result(SessionInfo, ApiError)) -> msg,
 ) -> Effect(msg) {
@@ -183,4 +190,748 @@ pub fn login(
 
 pub fn logout(handler: fn(Result(Nil, ApiError)) -> msg) -> Effect(msg) {
   rsvp.post("/api/logout", json.object([]), expect_nothing(handler))
+}
+
+// CATALOGUE TYPES -------------------------------------------------------------
+
+pub type BookSummary {
+  BookSummary(
+    id: Int,
+    title: String,
+    sort_title: String,
+    authors: List(String),
+    series: Option(String),
+    series_index: Option(Float),
+    series_index_end: Option(Float),
+    series_part: Option(Int),
+    series_part_total: Int,
+    has_cover: Bool,
+    missing: Bool,
+    collections: List(String),
+    added_at: String,
+  )
+}
+
+pub type BookFile {
+  BookFile(id: Int, path: String, format: String, size: Int, missing: Bool)
+}
+
+pub type SeriesSuggestion {
+  SeriesSuggestion(
+    series: Option(String),
+    index: Option(Float),
+    index_end: Option(Float),
+    part: Option(Int),
+    pattern: Option(String),
+  )
+}
+
+pub type LibraryEvent {
+  LibraryEvent(
+    id: Int,
+    kind: String,
+    book_id: Option(Int),
+    path: Option(String),
+    title: Option(String),
+    replaced_overrides: List(String),
+    created_at: String,
+    seen: Bool,
+  )
+}
+
+pub type BookDetail {
+  BookDetail(
+    id: Int,
+    title: String,
+    subtitle: Option(String),
+    description: Option(String),
+    publisher: Option(String),
+    published: Option(String),
+    language: Option(String),
+    isbn13: Option(String),
+    page_count: Option(Int),
+    authors: List(String),
+    series: Option(String),
+    series_index: Option(Float),
+    series_index_end: Option(Float),
+    series_part: Option(Int),
+    series_part_total: Int,
+    has_cover: Bool,
+    missing: Bool,
+    collections: List(String),
+    added_at: String,
+    updated_at: String,
+    files: List(BookFile),
+    overrides: List(String),
+    series_suggestion: Option(SeriesSuggestion),
+    last_changed: Option(LibraryEvent),
+  )
+}
+
+pub type BooksPage {
+  BooksPage(books: List(BookSummary), total: Int, page: Int, per_page: Int)
+}
+
+pub type AuthorItem {
+  AuthorItem(id: Int, name: String, sort_name: String, book_count: Int)
+}
+
+pub type SeriesItem {
+  SeriesItem(name: String, book_count: Int)
+}
+
+pub type CollectionItem {
+  CollectionItem(id: Int, name: String, source: String, book_count: Int)
+}
+
+pub type FolderEntry {
+  FolderEntry(name: String, path: String, is_symlink: Bool)
+}
+
+pub type FolderListing {
+  FolderListing(
+    path: String,
+    parent: Option(String),
+    folders: List(FolderEntry),
+    books: List(BookSummary),
+  )
+}
+
+pub type MissingSeriesItem {
+  MissingSeriesItem(book: BookSummary, suggestion: SeriesSuggestion)
+}
+
+pub type Dashboard {
+  Dashboard(
+    recently_added: List(BookSummary),
+    missing_books: List(BookSummary),
+    missing_series: List(MissingSeriesItem),
+    changed_events: List(LibraryEvent),
+    unseen_events: Int,
+  )
+}
+
+pub type ScanReport {
+  ScanReport(
+    added: Int,
+    moved: Int,
+    changed: Int,
+    duplicates: Int,
+    missing: Int,
+    relinked: Int,
+    skipped_excluded: Int,
+    broken_links: List(String),
+  )
+}
+
+pub type ScanResponse {
+  ScanResponse(skipped: Bool, report: Option(ScanReport))
+}
+
+pub type EventsResponse {
+  EventsResponse(events: List(LibraryEvent), unseen_count: Int)
+}
+
+pub type ExcludedItem {
+  ExcludedItem(
+    sha256: String,
+    path: String,
+    title: Option(String),
+    excluded_at: String,
+  )
+}
+
+pub type NamingPatterns {
+  NamingPatterns(folder_patterns: List(String), file_patterns: List(String))
+}
+
+pub type PreviewSample {
+  PreviewSample(
+    book_id: Int,
+    title: String,
+    path: String,
+    suggestion: SeriesSuggestion,
+  )
+}
+
+pub type NamingPreview {
+  NamingPreview(
+    total_without_series: Int,
+    matched: Int,
+    samples: List(PreviewSample),
+  )
+}
+
+// DECODERS --------------------------------------------------------------------
+
+pub fn book_summary_decoder() -> decode.Decoder(BookSummary) {
+  use id <- decode.field("id", decode.int)
+  use title <- decode.field("title", decode.string)
+  use sort_title <- decode.field("sort_title", decode.string)
+  use authors <- decode.field("authors", decode.list(decode.string))
+  use series <- decode.field("series", decode.optional(decode.string))
+  use series_index <- decode.field("series_index", decode.optional(float_or_int()))
+  use series_index_end <- decode.field(
+    "series_index_end",
+    decode.optional(float_or_int()),
+  )
+  use series_part <- decode.field("series_part", decode.optional(decode.int))
+  use series_part_total <- decode.field("series_part_total", decode.int)
+  use has_cover <- decode.field("has_cover", decode.bool)
+  use missing <- decode.field("missing", decode.bool)
+  use collections <- decode.field("collections", decode.list(decode.string))
+  use added_at <- decode.field("added_at", decode.string)
+  decode.success(BookSummary(
+    id:,
+    title:,
+    sort_title:,
+    authors:,
+    series:,
+    series_index:,
+    series_index_end:,
+    series_part:,
+    series_part_total:,
+    has_cover:,
+    missing:,
+    collections:,
+    added_at:,
+  ))
+}
+
+fn book_file_decoder() -> decode.Decoder(BookFile) {
+  use id <- decode.field("id", decode.int)
+  use path <- decode.field("path", decode.string)
+  use format <- decode.field("format", decode.string)
+  use size <- decode.field("size", decode.int)
+  use missing <- decode.field("missing", decode.bool)
+  decode.success(BookFile(id:, path:, format:, size:, missing:))
+}
+
+pub fn suggestion_decoder() -> decode.Decoder(SeriesSuggestion) {
+  use series <- decode.field("series", decode.optional(decode.string))
+  use index <- decode.field("index", decode.optional(float_or_int()))
+  use index_end <- decode.field("index_end", decode.optional(float_or_int()))
+  use part <- decode.field("part", decode.optional(decode.int))
+  use pattern <- decode.field("pattern", decode.optional(decode.string))
+  decode.success(SeriesSuggestion(series:, index:, index_end:, part:, pattern:))
+}
+
+fn event_details_decoder() -> decode.Decoder(
+  #(Option(String), Option(String), List(String)),
+) {
+  use path <- decode.optional_field("path", None, decode.optional(decode.string))
+  use to_path <- decode.optional_field("to", None, decode.optional(decode.string))
+  use title <- decode.optional_field(
+    "title",
+    None,
+    decode.optional(decode.string),
+  )
+  use replaced <- decode.optional_field(
+    "replaced_overrides",
+    [],
+    decode.list(decode.string),
+  )
+  decode.success(#(option.or(path, to_path), title, replaced))
+}
+
+fn event_decoder() -> decode.Decoder(LibraryEvent) {
+  use id <- decode.field("id", decode.int)
+  use kind <- decode.field("kind", decode.string)
+  use book_id <- decode.field("book_id", decode.optional(decode.int))
+  use details <- decode.optional_field(
+    "details",
+    #(None, None, []),
+    event_details_decoder(),
+  )
+  use created_at <- decode.field("created_at", decode.string)
+  use seen <- decode.field("seen", decode.bool)
+  let #(path, title, replaced_overrides) = details
+  decode.success(LibraryEvent(
+    id:,
+    kind:,
+    book_id:,
+    path:,
+    title:,
+    replaced_overrides:,
+    created_at:,
+    seen:,
+  ))
+}
+
+pub fn book_detail_decoder() -> decode.Decoder(BookDetail) {
+  use id <- decode.field("id", decode.int)
+  use title <- decode.field("title", decode.string)
+  use subtitle <- decode.field("subtitle", decode.optional(decode.string))
+  use description <- decode.field("description", decode.optional(decode.string))
+  use publisher <- decode.field("publisher", decode.optional(decode.string))
+  use published <- decode.field("published", decode.optional(decode.string))
+  use language <- decode.field("language", decode.optional(decode.string))
+  use isbn13 <- decode.field("isbn13", decode.optional(decode.string))
+  use page_count <- decode.field("page_count", decode.optional(decode.int))
+  use authors <- decode.field("authors", decode.list(decode.string))
+  use series <- decode.field("series", decode.optional(decode.string))
+  use series_index <- decode.field("series_index", decode.optional(float_or_int()))
+  use series_index_end <- decode.field(
+    "series_index_end",
+    decode.optional(float_or_int()),
+  )
+  use series_part <- decode.field("series_part", decode.optional(decode.int))
+  use series_part_total <- decode.field("series_part_total", decode.int)
+  use has_cover <- decode.field("has_cover", decode.bool)
+  use missing <- decode.field("missing", decode.bool)
+  use collections <- decode.field("collections", decode.list(decode.string))
+  use added_at <- decode.field("added_at", decode.string)
+  use updated_at <- decode.field("updated_at", decode.string)
+  use files <- decode.field("files", decode.list(book_file_decoder()))
+  use overrides <- decode.field("overrides", decode.list(decode.string))
+  use series_suggestion <- decode.field(
+    "series_suggestion",
+    decode.optional(suggestion_decoder()),
+  )
+  use last_changed <- decode.field(
+    "last_changed",
+    decode.optional(event_decoder()),
+  )
+  decode.success(BookDetail(
+    id:,
+    title:,
+    subtitle:,
+    description:,
+    publisher:,
+    published:,
+    language:,
+    isbn13:,
+    page_count:,
+    authors:,
+    series:,
+    series_index:,
+    series_index_end:,
+    series_part:,
+    series_part_total:,
+    has_cover:,
+    missing:,
+    collections:,
+    added_at:,
+    updated_at:,
+    files:,
+    overrides:,
+    series_suggestion:,
+    last_changed:,
+  ))
+}
+
+fn books_page_decoder() -> decode.Decoder(BooksPage) {
+  use books <- decode.field("books", decode.list(book_summary_decoder()))
+  use total <- decode.field("total", decode.int)
+  use page <- decode.field("page", decode.int)
+  use per_page <- decode.field("per_page", decode.int)
+  decode.success(BooksPage(books:, total:, page:, per_page:))
+}
+
+fn author_item_decoder() -> decode.Decoder(AuthorItem) {
+  use id <- decode.field("id", decode.int)
+  use name <- decode.field("name", decode.string)
+  use sort_name <- decode.field("sort_name", decode.string)
+  use book_count <- decode.field("book_count", decode.int)
+  decode.success(AuthorItem(id:, name:, sort_name:, book_count:))
+}
+
+fn series_item_decoder() -> decode.Decoder(SeriesItem) {
+  use name <- decode.field("name", decode.string)
+  use book_count <- decode.field("book_count", decode.int)
+  decode.success(SeriesItem(name:, book_count:))
+}
+
+fn collection_item_decoder() -> decode.Decoder(CollectionItem) {
+  use id <- decode.field("id", decode.int)
+  use name <- decode.field("name", decode.string)
+  use source <- decode.field("source", decode.string)
+  use book_count <- decode.field("book_count", decode.int)
+  decode.success(CollectionItem(id:, name:, source:, book_count:))
+}
+
+fn folder_entry_decoder() -> decode.Decoder(FolderEntry) {
+  use name <- decode.field("name", decode.string)
+  use path <- decode.field("path", decode.string)
+  use is_symlink <- decode.field("is_symlink", decode.bool)
+  decode.success(FolderEntry(name:, path:, is_symlink:))
+}
+
+fn folder_listing_decoder() -> decode.Decoder(FolderListing) {
+  use path <- decode.field("path", decode.string)
+  use parent <- decode.field("parent", decode.optional(decode.string))
+  use folders <- decode.field("folders", decode.list(folder_entry_decoder()))
+  use books <- decode.field("books", decode.list(book_summary_decoder()))
+  decode.success(FolderListing(path:, parent:, folders:, books:))
+}
+
+fn missing_series_decoder() -> decode.Decoder(MissingSeriesItem) {
+  use book <- decode.field("book", book_summary_decoder())
+  use suggestion <- decode.field("suggestion", suggestion_decoder())
+  decode.success(MissingSeriesItem(book:, suggestion:))
+}
+
+fn dashboard_decoder() -> decode.Decoder(Dashboard) {
+  use recently_added <- decode.field(
+    "recently_added",
+    decode.list(book_summary_decoder()),
+  )
+  use missing_books <- decode.subfield(
+    ["needs_attention", "missing_books"],
+    decode.list(book_summary_decoder()),
+  )
+  use missing_series <- decode.subfield(
+    ["needs_attention", "missing_series"],
+    decode.list(missing_series_decoder()),
+  )
+  use changed_events <- decode.subfield(
+    ["needs_attention", "changed_events"],
+    decode.list(event_decoder()),
+  )
+  use unseen_events <- decode.subfield(
+    ["needs_attention", "unseen_events"],
+    decode.int,
+  )
+  decode.success(Dashboard(
+    recently_added:,
+    missing_books:,
+    missing_series:,
+    changed_events:,
+    unseen_events:,
+  ))
+}
+
+fn scan_report_decoder() -> decode.Decoder(ScanReport) {
+  use added <- decode.field("added", decode.int)
+  use moved <- decode.field("moved", decode.int)
+  use changed <- decode.field("changed", decode.int)
+  use duplicates <- decode.field("duplicates", decode.int)
+  use missing <- decode.field("missing", decode.int)
+  use relinked <- decode.field("relinked", decode.int)
+  use skipped_excluded <- decode.field("skipped_excluded", decode.int)
+  use broken_links <- decode.field("broken_links", decode.list(decode.string))
+  decode.success(ScanReport(
+    added:,
+    moved:,
+    changed:,
+    duplicates:,
+    missing:,
+    relinked:,
+    skipped_excluded:,
+    broken_links:,
+  ))
+}
+
+fn scan_response_decoder() -> decode.Decoder(ScanResponse) {
+  use skipped <- decode.field("skipped", decode.bool)
+  use report <- decode.field("report", decode.optional(scan_report_decoder()))
+  decode.success(ScanResponse(skipped:, report:))
+}
+
+fn events_response_decoder() -> decode.Decoder(EventsResponse) {
+  use events <- decode.field("events", decode.list(event_decoder()))
+  use unseen_count <- decode.field("unseen_count", decode.int)
+  decode.success(EventsResponse(events:, unseen_count:))
+}
+
+fn excluded_item_decoder() -> decode.Decoder(ExcludedItem) {
+  use sha256 <- decode.field("sha256", decode.string)
+  use path <- decode.field("path", decode.string)
+  use title <- decode.field("title", decode.optional(decode.string))
+  use excluded_at <- decode.field("excluded_at", decode.string)
+  decode.success(ExcludedItem(sha256:, path:, title:, excluded_at:))
+}
+
+fn naming_patterns_decoder() -> decode.Decoder(NamingPatterns) {
+  use folder_patterns <- decode.field(
+    "folder_patterns",
+    decode.list(decode.string),
+  )
+  use file_patterns <- decode.field("file_patterns", decode.list(decode.string))
+  decode.success(NamingPatterns(folder_patterns:, file_patterns:))
+}
+
+fn preview_sample_decoder() -> decode.Decoder(PreviewSample) {
+  use book_id <- decode.field("book_id", decode.int)
+  use title <- decode.field("title", decode.string)
+  use path <- decode.field("path", decode.string)
+  use suggestion <- decode.field("suggestion", suggestion_decoder())
+  decode.success(PreviewSample(book_id:, title:, path:, suggestion:))
+}
+
+fn naming_preview_decoder() -> decode.Decoder(NamingPreview) {
+  use total_without_series <- decode.field("total_without_series", decode.int)
+  use matched <- decode.field("matched", decode.int)
+  use samples <- decode.field("samples", decode.list(preview_sample_decoder()))
+  decode.success(NamingPreview(total_without_series:, matched:, samples:))
+}
+
+// CATALOGUE CALLS -------------------------------------------------------------
+
+pub fn get_dashboard(
+  handler: fn(Result(Dashboard, ApiError)) -> msg,
+) -> Effect(msg) {
+  rsvp.get("/api/dashboard", expect(dashboard_decoder(), handler))
+}
+
+pub fn get_books(
+  q q: String,
+  sort sort: String,
+  author author: Option(String),
+  series series: Option(String),
+  collection collection: Option(String),
+  handler handler: fn(Result(BooksPage, ApiError)) -> msg,
+) -> Effect(msg) {
+  let params =
+    [
+      #("q", q),
+      #("sort", sort),
+      #("author", option.unwrap(author, "")),
+      #("series", option.unwrap(series, "")),
+      #("collection", option.unwrap(collection, "")),
+    ]
+    |> list.filter(fn(p) { p.1 != "" })
+    |> list.map(fn(p) { p.0 <> "=" <> uri.percent_encode(p.1) })
+  let qs = case params {
+    [] -> ""
+    xs -> "?" <> string.join(xs, "&")
+  }
+  rsvp.get("/api/books" <> qs, expect(books_page_decoder(), handler))
+}
+
+pub fn get_book(
+  id: Int,
+  handler: fn(Result(BookDetail, ApiError)) -> msg,
+) -> Effect(msg) {
+  rsvp.get(
+    "/api/books/" <> int.to_string(id),
+    expect(book_detail_decoder(), handler),
+  )
+}
+
+pub fn patch_book(
+  id: Int,
+  body: json.Json,
+  handler: fn(Result(BookDetail, ApiError)) -> msg,
+) -> Effect(msg) {
+  rsvp.patch(
+    "/api/books/" <> int.to_string(id),
+    body,
+    expect(book_detail_decoder(), handler),
+  )
+}
+
+pub fn delete_book(
+  id: Int,
+  handler: fn(Result(Nil, ApiError)) -> msg,
+) -> Effect(msg) {
+  rsvp.delete(
+    "/api/books/" <> int.to_string(id),
+    json.object([]),
+    expect_nothing(handler),
+  )
+}
+
+pub fn apply_series_from_folder(
+  id: Int,
+  handler: fn(Result(BookDetail, ApiError)) -> msg,
+) -> Effect(msg) {
+  rsvp.post(
+    "/api/books/" <> int.to_string(id) <> "/series/from-folder",
+    json.object([]),
+    expect(book_detail_decoder(), handler),
+  )
+}
+
+pub fn apply_all_series_from_folders(
+  handler: fn(Result(Int, ApiError)) -> msg,
+) -> Effect(msg) {
+  let decoder = {
+    use updated <- decode.field("updated", decode.int)
+    decode.success(updated)
+  }
+  rsvp.post("/api/series/from-folders", json.object([]), expect(decoder, handler))
+}
+
+pub fn get_authors(
+  handler: fn(Result(List(AuthorItem), ApiError)) -> msg,
+) -> Effect(msg) {
+  let decoder = {
+    use authors <- decode.field("authors", decode.list(author_item_decoder()))
+    decode.success(authors)
+  }
+  rsvp.get("/api/authors", expect(decoder, handler))
+}
+
+pub fn get_series(
+  handler: fn(Result(List(SeriesItem), ApiError)) -> msg,
+) -> Effect(msg) {
+  let decoder = {
+    use series <- decode.field("series", decode.list(series_item_decoder()))
+    decode.success(series)
+  }
+  rsvp.get("/api/series", expect(decoder, handler))
+}
+
+pub fn get_collections(
+  handler: fn(Result(List(CollectionItem), ApiError)) -> msg,
+) -> Effect(msg) {
+  let decoder = {
+    use cols <- decode.field(
+      "collections",
+      decode.list(collection_item_decoder()),
+    )
+    decode.success(cols)
+  }
+  rsvp.get("/api/collections", expect(decoder, handler))
+}
+
+pub fn get_folder(
+  path: String,
+  handler: fn(Result(FolderListing, ApiError)) -> msg,
+) -> Effect(msg) {
+  let qs = case path {
+    "" -> ""
+    p -> "?path=" <> uri.percent_encode(p)
+  }
+  rsvp.get("/api/folders" <> qs, expect(folder_listing_decoder(), handler))
+}
+
+pub fn trigger_scan(
+  folder folder: String,
+  if_stale if_stale: Bool,
+  handler handler: fn(Result(ScanResponse, ApiError)) -> msg,
+) -> Effect(msg) {
+  let body =
+    json.object([
+      #("folder", json.string(folder)),
+      #("if_stale", json.bool(if_stale)),
+    ])
+  rsvp.post("/api/library/scan", body, expect(scan_response_decoder(), handler))
+}
+
+pub fn get_events(
+  handler: fn(Result(EventsResponse, ApiError)) -> msg,
+) -> Effect(msg) {
+  rsvp.get("/api/events?limit=30", expect(events_response_decoder(), handler))
+}
+
+pub fn mark_events_seen(
+  handler: fn(Result(Nil, ApiError)) -> msg,
+) -> Effect(msg) {
+  rsvp.post("/api/events/seen", json.object([]), expect_nothing(handler))
+}
+
+pub fn get_excluded(
+  handler: fn(Result(List(ExcludedItem), ApiError)) -> msg,
+) -> Effect(msg) {
+  let decoder = {
+    use items <- decode.field("excluded", decode.list(excluded_item_decoder()))
+    decode.success(items)
+  }
+  rsvp.get("/api/library/excluded", expect(decoder, handler))
+}
+
+pub fn restore_excluded(
+  sha256: String,
+  handler: fn(Result(Nil, ApiError)) -> msg,
+) -> Effect(msg) {
+  rsvp.delete(
+    "/api/library/excluded/" <> uri.percent_encode(sha256),
+    json.object([]),
+    expect_nothing(handler),
+  )
+}
+
+pub fn get_naming(
+  handler: fn(Result(NamingPatterns, ApiError)) -> msg,
+) -> Effect(msg) {
+  rsvp.get("/api/settings/naming", expect(naming_patterns_decoder(), handler))
+}
+
+fn naming_body(p: NamingPatterns) -> json.Json {
+  json.object([
+    #("folder_patterns", json.array(p.folder_patterns, json.string)),
+    #("file_patterns", json.array(p.file_patterns, json.string)),
+  ])
+}
+
+pub fn save_naming(
+  patterns: NamingPatterns,
+  handler: fn(Result(NamingPatterns, ApiError)) -> msg,
+) -> Effect(msg) {
+  rsvp.put(
+    "/api/settings/naming",
+    naming_body(patterns),
+    expect(naming_patterns_decoder(), handler),
+  )
+}
+
+pub fn preview_naming(
+  patterns: NamingPatterns,
+  handler: fn(Result(NamingPreview, ApiError)) -> msg,
+) -> Effect(msg) {
+  rsvp.post(
+    "/api/settings/naming/preview",
+    naming_body(patterns),
+    expect(naming_preview_decoder(), handler),
+  )
+}
+
+pub type UploadResult {
+  Uploaded(BookDetail)
+  AlreadyInLibrary(book_id: Int)
+  UploadExcluded(sha256: String)
+}
+
+@external(javascript, "./upload_ffi.mjs", "upload_from_input")
+fn do_upload(input_id: String, callback: fn(Int, String) -> Nil) -> Nil
+
+fn upload_conflict_decoder() -> decode.Decoder(UploadResult) {
+  use err <- decode.field("error", decode.string)
+  case err {
+    "already_in_library" -> {
+      use book_id <- decode.field("book_id", decode.int)
+      decode.success(AlreadyInLibrary(book_id:))
+    }
+    "excluded" -> {
+      use sha256 <- decode.field("sha256", decode.string)
+      decode.success(UploadExcluded(sha256:))
+    }
+    _ -> decode.failure(AlreadyInLibrary(0), "upload conflict")
+  }
+}
+
+pub fn upload_from_input(
+  input_id: String,
+  handler: fn(Result(UploadResult, ApiError)) -> msg,
+) -> Effect(msg) {
+  effect.from(fn(dispatch) {
+    do_upload(input_id, fn(status, body) {
+      let res = case status {
+        s if s >= 200 && s < 300 ->
+          case json.parse(body, book_detail_decoder()) {
+            Ok(detail) -> Ok(Uploaded(detail))
+            Error(_) -> Error(Unreachable)
+          }
+        409 ->
+          case json.parse(body, upload_conflict_decoder()) {
+            Ok(conflict) -> Ok(conflict)
+            Error(_) ->
+              Error(
+                error_from_response(
+                  response.new(status) |> response.set_body(body),
+                ),
+              )
+          }
+        _ ->
+          Error(
+            error_from_response(
+              response.new(status) |> response.set_body(body),
+            ),
+          )
+      }
+      dispatch(handler(res))
+    })
+  })
 }

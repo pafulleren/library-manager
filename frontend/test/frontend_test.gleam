@@ -1,10 +1,12 @@
 import api
 import gleam/http/response
 import gleam/json
+import gleam/option.{None, Some}
 import gleam/uri
 import gleeunit
 import pages/auth
 import route
+import ui/book_card
 
 pub fn main() -> Nil {
   gleeunit.main()
@@ -16,7 +18,21 @@ fn parse(path: String) -> route.Route {
 }
 
 pub fn route_from_uri_test() {
-  assert parse("/") == route.Library
+  assert parse("/") == route.Home
+  assert parse("/browse") == route.Browse(route.Books)
+  assert parse("/authors") == route.Browse(route.Authors(None))
+  assert parse("/authors/Ursula%20K.%20Le%20Guin")
+    == route.Browse(route.Authors(Some("Ursula K. Le Guin")))
+  assert parse("/series/Earthsea")
+    == route.Browse(route.Series(Some("Earthsea")))
+  assert parse("/collections/Fantasy")
+    == route.Browse(route.Collections(Some("Fantasy")))
+  assert parse("/folders") == route.Browse(route.Folders(""))
+  assert parse("/folders/Fantasy/Earthsea")
+    == route.Browse(route.Folders("Fantasy/Earthsea"))
+  assert parse("/books/42") == route.Book(42)
+  assert parse("/books/42/edit") == route.EditBook(42)
+  assert parse("/books/abc") == route.NotFound
   assert parse("/add") == route.Add
   assert parse("/settings") == route.Settings
   assert parse("/settings/") == route.Settings
@@ -24,7 +40,20 @@ pub fn route_from_uri_test() {
 }
 
 pub fn route_round_trip_test() {
-  let routes = [route.Library, route.Add, route.Settings]
+  let routes = [
+    route.Home,
+    route.Browse(route.Books),
+    route.Browse(route.Authors(None)),
+    route.Browse(route.Authors(Some("Frank Herbert"))),
+    route.Browse(route.Series(Some("Dune"))),
+    route.Browse(route.Collections(Some("Sci-Fi"))),
+    route.Browse(route.Folders("")),
+    route.Browse(route.Folders("Sci-Fi/Dune")),
+    route.Book(7),
+    route.EditBook(7),
+    route.Add,
+    route.Settings,
+  ]
   let assert True = {
     routes
     |> list_all(fn(r) { parse(route.to_path(r)) == r })
@@ -39,6 +68,49 @@ pub fn health_decoder_test() {
 
 pub fn health_decoder_rejects_missing_fields_test() {
   let assert Error(_) = json.parse("{\"status\":\"ok\"}", api.health_decoder())
+}
+
+pub fn series_badge_formatting_test() {
+  assert book_card.format_series_badge(Some(1.0), None, None, 1) == Some("#1")
+  assert book_card.format_series_badge(Some(8.5), None, None, 1)
+    == Some("#8.5")
+  assert book_card.format_series_badge(Some(1.0), Some(3.0), None, 1)
+    == Some("Omnibus · #1–3")
+  assert book_card.format_series_badge(Some(8.0), None, Some(1), 2)
+    == Some("#8 · Part 1 of 2")
+  assert book_card.format_series_badge(Some(8.0), None, Some(1), 1)
+    == Some("#8 · Part 1")
+  assert book_card.format_series_badge(None, None, None, 0) == None
+}
+
+pub fn suggestion_formatting_test() {
+  assert book_card.format_suggestion(api.SeriesSuggestion(
+      series: Some("Dune"),
+      index: Some(1.0),
+      index_end: Some(3.0),
+      part: None,
+      pattern: None,
+    ))
+    == "Dune #1–3"
+  assert book_card.format_suggestion(api.SeriesSuggestion(
+      series: Some("Monogatari"),
+      index: Some(8.0),
+      index_end: None,
+      part: Some(2),
+      pattern: None,
+    ))
+    == "Monogatari #8 Part 2"
+}
+
+pub fn book_summary_decoder_test() {
+  let body =
+    "{\"id\":1,\"title\":\"Dune\",\"sort_title\":\"dune\",\"authors\":[\"Frank Herbert\"],\"series\":\"Dune\",\"series_index\":1,\"series_index_end\":null,\"series_part\":null,\"series_part_total\":0,\"has_cover\":true,\"missing\":false,\"collections\":[\"Sci-Fi\"],\"added_at\":\"2026-01-01T00:00:00Z\"}"
+  let assert Ok(b) = json.parse(body, api.book_summary_decoder())
+  assert b.id == 1
+  assert b.title == "Dune"
+  assert b.series == Some("Dune")
+  assert b.series_index == Some(1.0)
+  assert b.collections == ["Sci-Fi"]
 }
 
 fn list_all(items: List(a), pred: fn(a) -> Bool) -> Bool {

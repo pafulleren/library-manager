@@ -10,6 +10,8 @@ import lustre/element/html
 import lustre/event
 import m3e/app_bar
 import m3e/icon
+import m3e/linear_progress_indicator
+import m3e/linear_progress_mode
 import m3e/nav_bar
 import m3e/nav_bar_mode
 import m3e/nav_item
@@ -40,11 +42,10 @@ pub fn view(
   current current: route,
   on_navigate on_navigate: fn(route) -> msg,
   trailing trailing: List(Element(msg)),
+  scanning scanning: Bool,
   content content: List(Element(msg)),
 ) -> Element(msg) {
-  let items = fn() {
-    nav_items(destinations, current, on_navigate)
-  }
+  let items = fn() { nav_items(destinations, current, on_navigate) }
 
   themed([
     html.div([attribute.class("shell")], [
@@ -56,6 +57,15 @@ pub fn view(
             html.span([app_bar.slot(app_bar.Title)], [element.text(title)]),
             html.div([app_bar.slot(app_bar.Trailing)], trailing),
           ]),
+        case scanning {
+          True ->
+            linear_progress_indicator.new()
+            |> linear_progress_indicator.mode(linear_progress_mode.Indeterminate)
+            |> linear_progress_indicator.render([
+              attribute.class("shell-progress"),
+            ])
+          False -> element.none()
+        },
         html.main([attribute.class("shell-content")], content),
       ]),
       nav_bar.new(nav_bar_mode.Compact)
