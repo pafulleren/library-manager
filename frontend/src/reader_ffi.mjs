@@ -256,6 +256,9 @@ export function unmount_reader() {
   if (!active) return;
   active.cancelled = true;
   if (active.onKey) window.removeEventListener("keydown", active.onKey);
+  if (active.container && active.onStageClick) {
+    active.container.removeEventListener("click", active.onStageClick);
+  }
   try {
     active.paginator?.destroy?.();
   } catch {}
@@ -277,6 +280,7 @@ export function mount_reader(
   flow,
   onReady,
   onRelocate,
+  onToggleChrome,
   onError
 ) {
   unmount_reader();
@@ -290,6 +294,8 @@ export function mount_reader(
     tocProgress: null,
     fontSize: fontSize || 18,
     onKey: null,
+    onStageClick: null,
+    lastSwipeAt: 0,
   };
   active = state;
 
@@ -341,6 +347,31 @@ export function mount_reader(
     paginator.setAttribute("max-inline-size", "720px");
     state.paginator = paginator;
 
+    const isRtl = () => (book.dir || "").toLowerCase() === "rtl";
+    const turnLeft = () => (isRtl() ? paginator.next() : paginator.prev());
+    const turnRight = () => (isRtl() ? paginator.prev() : paginator.next());
+
+    const handleTapRatio = (ratio) => {
+      const scrolled = paginator.getAttribute("flow") === "scrolled";
+      if (scrolled) {
+        if (ratio >= 0.25 && ratio <= 0.75) onToggleChrome?.();
+        return;
+      }
+      if (ratio < 0.33) turnLeft();
+      else if (ratio > 0.67) turnRight();
+      else onToggleChrome?.();
+    };
+
+    const onStageClick = (e) => {
+      if (Date.now() - state.lastSwipeAt < 350) return;
+      if (e.target !== container && e.target !== paginator) return;
+      const stageRect = container.getBoundingClientRect();
+      if (stageRect.width <= 0) return;
+      handleTapRatio((e.clientX - stageRect.left) / stageRect.width);
+    };
+    state.onStageClick = onStageClick;
+    container.addEventListener("click", onStageClick);
+
     const handleKey = (e) => {
       if (
         e.target &&
@@ -350,14 +381,14 @@ export function mount_reader(
       }
       if (e.key === "ArrowLeft" || e.key === "PageUp") {
         e.preventDefault();
-        paginator.prev();
+        turnLeft();
       } else if (
         e.key === "ArrowRight" ||
         e.key === "PageDown" ||
         e.key === " "
       ) {
         e.preventDefault();
-        paginator.next();
+        turnRight();
       }
     };
     state.onKey = handleKey;
@@ -365,9 +396,65 @@ export function mount_reader(
 
     paginator.addEventListener("load", (e) => {
       const { doc } = e.detail;
-      if (doc) {
-        doc.addEventListener("keydown", handleKey);
-      }
+      if (!doc) return;
+      doc.addEventListener("keydown", handleKey);
+
+      let touchStart = null;
+      doc.addEventListener(
+        "touchstart",
+        (te) => {
+          if (te.touches.length !== 1) {
+            touchStart = null;
+            return;
+          }
+          const t = te.touches[0];
+          touchStart = { x: t.screenX, y: t.screenY, time: Date.now() };
+        },
+        { passive: true }
+      );
+      doc.addEventListener(
+        "touchend",
+        (te) => {
+          if (!touchStart || te.changedTouches.length !== 1) return;
+          const t = te.changedTouches[0];
+          const dx = t.screenX - touchStart.x;
+          const dy = t.screenY - touchStart.y;
+          const dt = Date.now() - touchStart.time;
+          touchStart = null;
+          if (
+            paginator.getAttribute("flow") !== "scrolled" &&
+            dt < 600 &&
+            Math.abs(dx) >= 45 &&
+            Math.abs(dx) > Math.abs(dy) * 1.4
+          ) {
+            state.lastSwipeAt = Date.now();
+            if (dx < 0) turnRight();
+            else turnLeft();
+          }
+        },
+        { passive: true }
+      );
+
+      doc.addEventListener("click", (ce) => {
+        if (ce.defaultPrevented || Date.now() - state.lastSwipeAt < 350) return;
+        const sel = doc.getSelection?.();
+        if (sel && sel.toString().trim().length > 0) return;
+        const target = ce.target;
+        if (
+          target?.closest?.(
+            'a, button, input, select, textarea, label, summary, details, audio, video, [role="button"], [role="link"]'
+          )
+        ) {
+          return;
+        }
+        const frame = doc.defaultView?.frameElement;
+        const stageRect = container.getBoundingClientRect();
+        if (stageRect.width <= 0) return;
+        const screenX = frame
+          ? frame.getBoundingClientRect().left + ce.clientX
+          : ce.clientX;
+        handleTapRatio((screenX - stageRect.left) / stageRect.width);
+      });
     });
 
     paginator.addEventListener("relocate", (e) => {

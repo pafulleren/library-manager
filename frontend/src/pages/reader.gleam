@@ -30,6 +30,7 @@ pub type State {
     error: Option(String),
     toc: List(TocItem),
     toc_open: Bool,
+    chrome_visible: Bool,
     chapter: String,
     fraction: Float,
     font_size: Int,
@@ -45,6 +46,7 @@ pub fn initial(book_id: Int, title: String) -> State {
     error: None,
     toc: [],
     toc_open: False,
+    chrome_visible: True,
     chapter: "",
     fraction: 0.0,
     font_size: 18,
@@ -77,6 +79,7 @@ fn do_mount(
   flow: String,
   on_ready: fn(String) -> Nil,
   on_relocate: fn(String, Float, String) -> Nil,
+  on_toggle_chrome: fn() -> Nil,
   on_error: fn(String) -> Nil,
 ) -> Nil
 
@@ -105,6 +108,7 @@ pub fn mount(
   flow: String,
   on_ready on_ready: fn(List(TocItem)) -> msg,
   on_relocate on_relocate: fn(String, Float, String) -> msg,
+  on_toggle_chrome on_toggle_chrome: msg,
   on_error on_error: fn(String) -> msg,
 ) -> Effect(msg) {
   effect.from(fn(dispatch) {
@@ -116,6 +120,7 @@ pub fn mount(
       flow,
       fn(toc_json) { dispatch(on_ready(decode_toc(toc_json))) },
       fn(cfi, frac, chap) { dispatch(on_relocate(cfi, frac, chap)) },
+      fn() { dispatch(on_toggle_chrome) },
       fn(err) { dispatch(on_error(err)) },
     )
   })
@@ -162,7 +167,11 @@ pub type Handlers(msg) {
 
 pub fn view(state: State, h: Handlers(msg)) -> Element(msg) {
   let pct = float.round(state.fraction *. 100.0)
-  html.div([attribute.class("reader-shell")], [
+  let shell_class = case state.chrome_visible || state.toc_open || option.is_some(state.error) {
+    True -> "reader-shell"
+    False -> "reader-shell chrome-hidden"
+  }
+  html.div([attribute.class(shell_class)], [
     html.header([attribute.class("reader-bar")], [
       html.div([attribute.class("reader-bar-group")], [
         icon_button.new()

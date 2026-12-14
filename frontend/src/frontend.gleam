@@ -199,6 +199,7 @@ type Msg {
   ApiReturnedProgress(Result(Option(api.ReadingProgress), api.ApiError))
   ReaderReady(List(reader.TocItem))
   ReaderRelocated(cfi: String, fraction: Float, chapter: String)
+  ReaderToggledChrome
   ReaderFailed(String)
   ApiReturnedSavedProgress(Result(api.ReadingProgress, api.ApiError))
   UserToggledToc
@@ -769,6 +770,17 @@ fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
         }
         None -> #(model, effect.none())
       }
+    ReaderToggledChrome ->
+      case model.reader {
+        Some(r) -> #(
+          Model(
+            ..model,
+            reader: Some(reader.State(..r, chrome_visible: !r.chrome_visible)),
+          ),
+          effect.none(),
+        )
+        None -> #(model, effect.none())
+      }
     ReaderFailed(err) ->
       case model.reader {
         Some(r) -> #(
@@ -1185,6 +1197,7 @@ fn maybe_mount_reader(model: Model) -> #(Model, Effect(Msg)) {
               base.flow,
               on_ready: ReaderReady,
               on_relocate: ReaderRelocated,
+              on_toggle_chrome: ReaderToggledChrome,
               on_error: ReaderFailed,
             ),
           )
