@@ -63,11 +63,15 @@ let etag key content =
       Hashtbl.replace etags key tag;
       tag
 
+let mime_of_asset key =
+  if String.ends_with ~suffix:".webmanifest" key then "application/manifest+json"
+  else Magic_mime.lookup key
+
 let serve_asset request key content =
   let tag = etag key content in
   let headers =
     [
-      ("Content-Type", Magic_mime.lookup key);
+      ("Content-Type", mime_of_asset key);
       (* Asset names aren't content-hashed, so always revalidate. *)
       ("Cache-Control", "no-cache");
       ("ETag", tag);
@@ -149,6 +153,7 @@ let router ~assets ~(ctx : Catalogue_api.ctx) =
                 Catalogue_api.apply_series_from_folder;
               Dream.get "/books/:id/cover" (Catalogue_api.get_cover ctx);
               Dream.get "/books/:id/files/:file_id" (Catalogue_api.download_file ctx);
+              Dream.head "/books/:id/files/:file_id" (Catalogue_api.download_file ctx);
               Dream.post "/lookup" (Catalogue_api.lookup_books ctx);
               Dream.get "/lookup/cover" (Catalogue_api.lookup_cover ctx);
               Dream.post "/series/from-folders"

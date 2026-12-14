@@ -172,6 +172,37 @@ let test_book_detail_edit_series_and_delete () =
   Alcotest.check status "download 200" `OK (Dream.status r_dl);
   Alcotest.(check (option string)) "epub mime" (Some "application/epub+zip")
     (Dream.header r_dl "Content-Type");
+  Alcotest.(check (option string)) "accept-ranges bytes" (Some "bytes")
+    (Dream.header r_dl "Accept-Ranges");
+  let dl_body = body r_dl in
+
+  (* HTTP Range request (206 Partial Content) + HEAD + 416 *)
+  let r_head =
+    Dream.test t.app
+      (Dream.request ~method_:`HEAD
+         ~target:(Printf.sprintf "/api/books/%d/files/%d" id file_id)
+         ~headers:[ ("Cookie", t.cookie) ] "")
+  in
+  Alcotest.check status "HEAD 200" `OK (Dream.status r_head);
+  Alcotest.(check (option string)) "HEAD content-length"
+    (Some (string_of_int (String.length dl_body)))
+    (Dream.header r_head "Content-Length");
+
+  let r_range =
+    get ~headers:[ ("Range", "bytes=0-3") ] t
+      (Printf.sprintf "/api/books/%d/files/%d" id file_id)
+  in
+  Alcotest.check status "range 206" `Partial_Content (Dream.status r_range);
+  Alcotest.(check string) "range 4 bytes" (String.sub dl_body 0 4) (body r_range);
+  Alcotest.(check (option string)) "content-range"
+    (Some (Printf.sprintf "bytes 0-3/%d" (String.length dl_body)))
+    (Dream.header r_range "Content-Range");
+
+  let r_oob =
+    get ~headers:[ ("Range", "bytes=9999999-99999999") ] t
+      (Printf.sprintf "/api/books/%d/files/%d" id file_id)
+  in
+  Alcotest.check status "out-of-bounds 416" `Range_Not_Satisfiable (Dream.status r_oob);
 
   (* Delete book from catalogue -> file untouched on disk, added to excluded *)
   let r_del = delete t (Printf.sprintf "/api/books/%d" id) in

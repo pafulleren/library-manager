@@ -1,7 +1,12 @@
 // EPUB web reader powered by foliate-js (EPUB-only modules, zero mobi/pdf/fb2
-// bloat). Strips <script> elements and inline on* event handlers from EPUB
-// HTML/XHTML documents before blob URL creation, complementing the strict
-// Content-Security-Policy (script-src 'self').
+// bloat).
+//
+// - Strips <script> elements, on* handlers, and javascript: URLs from EPUB
+//   markup before blob URL creation, complementing the strict CSP.
+// - Uses HTTP Range requests (lazy loading) for EPUBs > 2 MB so large books
+//   open immediately over remote connections.
+// - Provides a pure-JS SHA-1 fallback for IDPF font deobfuscation when
+//   accessed over plain HTTP (where crypto.subtle is unavailable).
 
 import {
   configure,
@@ -15,7 +20,95 @@ import "foliate-js/paginator.js";
 import { SectionProgress, TOCProgress } from "foliate-js/progress.js";
 import * as CFI from "foliate-js/epubcfi.js";
 
+const RANGE_THRESHOLD_BYTES = 2 * 1024 * 1024;
 let active = null;
+
+// Pure-JS SHA-1 fallback for non-secure contexts (plain HTTP on LAN/remote).
+function sha1Sync(bytes) {
+  const len = bytes.length;
+  const bitLen = len * 8;
+  const paddedLen = (((len + 9 + 63) >> 6) << 6);
+  const msg = new Uint8Array(paddedLen);
+  msg.set(bytes);
+  msg[len] = 0x80;
+  const view = new DataView(msg.buffer);
+  view.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000), false);
+  view.setUint32(paddedLen - 4, bitLen >>> 0, false);
+
+  let h0 = 0x67452301;
+  let h1 = 0xefcdab89;
+  let h2 = 0x98badcfe;
+  let h3 = 0x10325476;
+  let h4 = 0xc3d2e1f0;
+  const w = new Int32Array(80);
+  const rotl = (n, s) => (n << s) | (n >>> (32 - s));
+
+  for (let off = 0; off < paddedLen; off += 64) {
+    for (let i = 0; i < 16; i++) w[i] = view.getInt32(off + i * 4, false);
+    for (let i = 16; i < 80; i++) {
+      w[i] = rotl(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+    }
+    let a = h0, b = h1, c = h2, d = h3, e = h4;
+    for (let i = 0; i < 80; i++) {
+      let f, k;
+      if (i < 20) { f = (b & c) | (~b & d); k = 0x5a827999; }
+      else if (i < 40) { f = b ^ c ^ d; k = 0x6ed9eba1; }
+      else if (i < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8f1bbcdc; }
+      else { f = b ^ c ^ d; k = 0xca62c1d6; }
+      const temp = (rotl(a, 5) + f + e + k + w[i]) | 0;
+      e = d; d = c; c = rotl(b, 30); b = a; a = temp;
+    }
+    h0 = (h0 + a) | 0;
+    h1 = (h1 + b) | 0;
+    h2 = (h2 + c) | 0;
+    h3 = (h3 + d) | 0;
+    h4 = (h4 + e) | 0;
+  }
+
+  const out = new Uint8Array(20);
+  const outView = new DataView(out.buffer);
+  outView.setUint32(0, h0 >>> 0, false);
+  outView.setUint32(4, h1 >>> 0, false);
+  outView.setUint32(8, h2 >>> 0, false);
+  outView.setUint32(12, h3 >>> 0, false);
+  outView.setUint32(16, h4 >>> 0, false);
+  return out;
+}
+
+async function safeSha1(str) {
+  const data = new TextEncoder().encode(str);
+  if (globalThis.crypto?.subtle?.digest) {
+    const buffer = await globalThis.crypto.subtle.digest("SHA-1", data);
+    return new Uint8Array(buffer);
+  }
+  return sha1Sync(data);
+}
+
+// Custom zip.js Reader backed by HTTP Range requests (206 Partial Content).
+// Extends BlobReader so zip.js's internal `readable` stream getter is inherited.
+class HttpRangeReader extends BlobReader {
+  constructor(url, size) {
+    super(new Blob());
+    this.url = url;
+    this.size = size;
+  }
+  async readUint8Array(offset, length) {
+    if (length <= 0 || offset >= this.size) return new Uint8Array(0);
+    const end = Math.min(offset + length - 1, this.size - 1);
+    const res = await fetch(this.url, {
+      credentials: "same-origin",
+      headers: { Range: `bytes=${offset}-${end}` },
+    });
+    if (!res.ok && res.status !== 206) {
+      throw new Error(`Could not read EPUB range (HTTP ${res.status}).`);
+    }
+    const buf = await res.arrayBuffer();
+    if (res.status === 200) {
+      return new Uint8Array(buf.slice(offset, end + 1));
+    }
+    return new Uint8Array(buf);
+  }
+}
 
 function isMarkupPath(name) {
   const lower = (name || "").toLowerCase();
@@ -60,9 +153,33 @@ function stripScriptsFromMarkup(text, mime) {
   }
 }
 
-async function makeSafeZipLoader(blob) {
+async function openZipReader(fileUrl) {
   configure({ useWebWorkers: false });
-  const reader = new ZipReader(new BlobReader(blob));
+  try {
+    const head = await fetch(fileUrl, {
+      method: "HEAD",
+      credentials: "same-origin",
+    });
+    if (head.ok) {
+      const acceptRanges = (head.headers.get("Accept-Ranges") || "").toLowerCase();
+      const size = Number(head.headers.get("Content-Length") || "0");
+      if (acceptRanges.includes("bytes") && size > RANGE_THRESHOLD_BYTES) {
+        return new ZipReader(new HttpRangeReader(fileUrl, size));
+      }
+    }
+  } catch {
+    // Fall through to full fetch.
+  }
+  const res = await fetch(fileUrl, { credentials: "same-origin" });
+  if (!res.ok) {
+    throw new Error(`Could not load EPUB (HTTP ${res.status}).`);
+  }
+  const blob = await res.blob();
+  return new ZipReader(new BlobReader(blob));
+}
+
+async function makeSafeZipLoader(fileUrl) {
+  const reader = await openZipReader(fileUrl);
   const entries = await reader.getEntries();
   const map = new Map(entries.map((entry) => [entry.filename, entry]));
 
@@ -70,7 +187,9 @@ async function makeSafeZipLoader(blob) {
     const entry = map.get(name);
     if (!entry) return null;
     const text = await entry.getData(new TextWriter());
-    return isMarkupPath(name) ? stripScriptsFromMarkup(text, "application/xhtml+xml") : text;
+    return isMarkupPath(name)
+      ? stripScriptsFromMarkup(text, "application/xhtml+xml")
+      : text;
   };
 
   const loadBlob = async (name, type) => {
@@ -78,20 +197,27 @@ async function makeSafeZipLoader(blob) {
     if (!entry) return null;
     if (isMarkupPath(name)) {
       const text = await entry.getData(new TextWriter());
-      const clean = stripScriptsFromMarkup(text, type || "application/xhtml+xml");
+      const clean = stripScriptsFromMarkup(
+        text,
+        type || "application/xhtml+xml"
+      );
       return new Blob([clean], { type: type || "application/xhtml+xml" });
     }
     return entry.getData(new BlobWriter(type));
   };
 
   const getSize = (name) => map.get(name)?.uncompressedSize ?? 0;
-  return { entries, loadText, loadBlob, getSize };
+  return { entries, loadText, loadBlob, getSize, sha1: safeSha1, zipReader: reader };
 }
 
 function flattenToc(items, depth = 0, out = []) {
   for (const item of items || []) {
     if (item.label && item.href) {
-      out.push({ label: String(item.label).trim(), href: String(item.href), depth });
+      out.push({
+        label: String(item.label).trim(),
+        href: String(item.href),
+        depth,
+      });
     }
     if (item.subitems && item.subitems.length > 0) {
       flattenToc(item.subitems, depth + 1, out);
@@ -136,6 +262,9 @@ export function unmount_reader() {
   try {
     active.book?.destroy?.();
   } catch {}
+  try {
+    active.zipReader?.close?.();
+  } catch {}
   if (active.container) active.container.replaceChildren();
   active = null;
 }
@@ -155,6 +284,7 @@ export function mount_reader(
     cancelled: false,
     container: null,
     book: null,
+    zipReader: null,
     paginator: null,
     sectionProgress: null,
     tocProgress: null,
@@ -164,7 +294,6 @@ export function mount_reader(
   active = state;
 
   const start = async () => {
-    // Wait one animation frame so Lustre has painted the container div.
     await new Promise((r) => requestAnimationFrame(r));
     if (state.cancelled) return;
     const container = document.getElementById(containerId);
@@ -175,18 +304,17 @@ export function mount_reader(
     state.container = container;
     container.replaceChildren();
 
-    const res = await fetch(fileUrl, { credentials: "same-origin" });
-    if (!res.ok) {
-      onError(`Could not load EPUB (HTTP ${res.status}).`);
+    const loader = await makeSafeZipLoader(fileUrl);
+    if (state.cancelled) {
+      loader.zipReader?.close?.();
       return;
     }
-    const blob = await res.blob();
-    if (state.cancelled) return;
+    state.zipReader = loader.zipReader;
 
-    const loader = await makeSafeZipLoader(blob);
     const book = await new EPUB(loader).init();
     if (state.cancelled) {
       book.destroy?.();
+      loader.zipReader?.close?.();
       return;
     }
     state.book = book;
@@ -205,19 +333,29 @@ export function mount_reader(
     paginator.style.display = "block";
     paginator.style.width = "100%";
     paginator.style.height = "100%";
-    paginator.setAttribute("flow", flow === "scrolled" ? "scrolled" : "paginated");
+    paginator.setAttribute(
+      "flow",
+      flow === "scrolled" ? "scrolled" : "paginated"
+    );
     paginator.setAttribute("gap", "5%");
     paginator.setAttribute("max-inline-size", "720px");
     state.paginator = paginator;
 
     const handleKey = (e) => {
-      if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) {
+      if (
+        e.target &&
+        (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")
+      ) {
         return;
       }
       if (e.key === "ArrowLeft" || e.key === "PageUp") {
         e.preventDefault();
         paginator.prev();
-      } else if (e.key === "ArrowRight" || e.key === "PageDown" || e.key === " ") {
+      } else if (
+        e.key === "ArrowRight" ||
+        e.key === "PageDown" ||
+        e.key === " "
+      ) {
         e.preventDefault();
         paginator.next();
       }
@@ -241,7 +379,8 @@ export function mount_reader(
       let cfi = "";
       try {
         const base = book.sections[index]?.cfi;
-        cfi = base && range ? CFI.joinIndir(base, CFI.fromRange(range)) : base || "";
+        cfi =
+          base && range ? CFI.joinIndir(base, CFI.fromRange(range)) : base || "";
       } catch {
         cfi = book.sections[index]?.cfi || "";
       }
@@ -302,5 +441,8 @@ export function reader_set_font_size(px) {
 
 export function reader_set_flow(flow) {
   if (!active?.paginator) return;
-  active.paginator.setAttribute("flow", flow === "scrolled" ? "scrolled" : "paginated");
+  active.paginator.setAttribute(
+    "flow",
+    flow === "scrolled" ? "scrolled" : "paginated"
+  );
 }

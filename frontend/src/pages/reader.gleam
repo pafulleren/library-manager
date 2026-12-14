@@ -15,6 +15,8 @@ import m3e/button
 import m3e/button_variant
 import m3e/icon
 import m3e/icon_button
+import m3e/linear_progress_indicator
+import m3e/linear_progress_mode
 
 pub type TocItem {
   TocItem(label: String, href: String, depth: Int)
@@ -213,6 +215,13 @@ pub fn view(state: State, h: Handlers(msg)) -> Element(msg) {
           ]),
       ]),
     ]),
+    case state.loading {
+      True ->
+        linear_progress_indicator.new()
+        |> linear_progress_indicator.mode(linear_progress_mode.Indeterminate)
+        |> linear_progress_indicator.render([attribute.class("shell-progress")])
+      False -> element.none()
+    },
     html.div([attribute.class("reader-body")], [
       case state.toc_open {
         True ->

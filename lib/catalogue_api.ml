@@ -137,6 +137,46 @@ let sanitise_header_filename name =
     (fun c -> if c = '"' || c = '\\' || c = '\r' || c = '\n' then '_' else c)
     name
 
+let parse_byte_range ~total header =
+  let h = String.trim header in
+  if not (String.starts_with ~prefix:"bytes=" h) then Error `Ignore
+  else
+    let spec = String.sub h 6 (String.length h - 6) |> String.trim in
+    if String.contains spec ',' then Error `Ignore
+    else
+      match String.split_on_char '-' spec with
+      | [ s; e ] -> (
+          let s = String.trim s and e = String.trim e in
+          if s = "" then
+            match int_of_string_opt e with
+            | Some suffix when suffix > 0 ->
+                let start = max 0 (total - suffix) in
+                Ok (start, total - 1)
+            | _ -> Error `Unsatisfiable
+          else
+            match int_of_string_opt s with
+            | Some start when start >= 0 && start < total -> (
+                if e = "" then Ok (start, total - 1)
+                else
+                  match int_of_string_opt e with
+                  | Some stop when stop >= start -> Ok (start, min stop (total - 1))
+                  | _ -> Error `Unsatisfiable)
+            | _ -> Error `Unsatisfiable)
+      | _ -> Error `Ignore
+
+let read_file_slice path ~start ~len =
+  In_channel.with_open_bin path (fun ic ->
+      In_channel.seek ic (Int64.of_int start);
+      let buf = Bytes.create len in
+      let rec fill off rem =
+        if rem <= 0 then ()
+        else
+          let n = In_channel.input ic buf off rem in
+          if n = 0 then () else fill (off + n) (rem - n)
+      in
+      fill 0 len;
+      Bytes.unsafe_to_string buf)
+
 let download_file ctx request =
   match (int_param request "id", int_param request "file_id") with
   | Some book_id, Some file_id -> (
@@ -149,15 +189,41 @@ let download_file ctx request =
             let* () = Dream.sql request (fun db -> Books.mark_file_missing db file_id) in
             Http.error ~status:`Not_Found "file_missing"
           else
-            let bytes = In_channel.with_open_bin full In_channel.input_all in
+            let total = (Unix.stat full).Unix.st_size in
             let fname = sanitise_header_filename (Filename.basename rel_path) in
-            Dream.respond
-              ~headers:
-                [
-                  ("Content-Type", "application/epub+zip");
-                  ("Content-Disposition", Printf.sprintf "attachment; filename=\"%s\"" fname);
-                ]
-              bytes)
+            let base_headers =
+              [
+                ("Content-Type", "application/epub+zip");
+                ("Content-Disposition", Printf.sprintf "attachment; filename=\"%s\"" fname);
+                ("Accept-Ranges", "bytes");
+              ]
+            in
+            if Dream.method_ request = `HEAD then
+              Dream.respond
+                ~headers:(("Content-Length", string_of_int total) :: base_headers)
+                ""
+            else
+              match Dream.header request "Range" with
+              | Some rng when total > 0 -> (
+                  match parse_byte_range ~total rng with
+                  | Ok (start, stop) ->
+                      let len = stop - start + 1 in
+                      let slice = read_file_slice full ~start ~len in
+                      let headers =
+                        ("Content-Range", Printf.sprintf "bytes %d-%d/%d" start stop total)
+                        :: ("Content-Length", string_of_int len)
+                        :: base_headers
+                      in
+                      Dream.respond ~status:`Partial_Content ~headers slice
+                  | Error `Unsatisfiable ->
+                      Dream.empty ~headers:[ ("Content-Range", Printf.sprintf "bytes */%d" total) ]
+                        `Range_Not_Satisfiable
+                  | Error `Ignore ->
+                      let bytes = In_channel.with_open_bin full In_channel.input_all in
+                      Dream.respond ~headers:base_headers bytes)
+              | _ ->
+                  let bytes = In_channel.with_open_bin full In_channel.input_all in
+                  Dream.respond ~headers:base_headers bytes)
   | _ -> Http.error ~status:`Bad_Request "Invalid book or file id"
 
 (* Upload ----------------------------------------------------------------- *)

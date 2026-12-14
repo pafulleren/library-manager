@@ -1,0 +1,18 @@
+{
+  "name": "Library Manager",
+  "short_name": "Library",
+  "description": "Self-hosted EPUB library and web reader",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#1A73E8",
+  "background_color": "#fdfcff",
+  "icons": [
+    {
+      "src": "/favicon.png",
+      "sizes": "any",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
