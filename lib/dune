@@ -13,6 +13,9 @@
   magic-mime
   yojson
   uri
+  zipc
+  xmlm
+  str
   lwt
   lwt.unix
   unix))

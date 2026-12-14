@@ -71,6 +71,65 @@ let all : (int * string list) list =
         "CREATE INDEX sessions_user ON sessions(user_id)";
         "CREATE INDEX sessions_expires ON sessions(expires_at)";
       ] );
+    ( 3,
+      [
+        (* File tracking: fast unchanged check, missing files, moved+edited
+           detection and the metadata snapshot used to diff file changes. *)
+        "ALTER TABLE book_files ADD COLUMN mtime INTEGER";
+        "ALTER TABLE book_files ADD COLUMN missing_since TEXT";
+        "ALTER TABLE book_files ADD COLUMN epub_uid TEXT";
+        "ALTER TABLE book_files ADD COLUMN file_metadata TEXT";
+        "CREATE INDEX book_files_epub_uid ON book_files(epub_uid)";
+        "CREATE INDEX book_files_missing ON book_files(missing_since)";
+        (* Series, including multi-volume books (index..index_end) and
+           multi-book volumes (part). *)
+        "ALTER TABLE books ADD COLUMN series TEXT";
+        "ALTER TABLE books ADD COLUMN series_index REAL";
+        "ALTER TABLE books ADD COLUMN series_index_end REAL";
+        "ALTER TABLE books ADD COLUMN series_part INTEGER";
+        "CREATE INDEX books_series ON books(series, series_index, series_part)";
+        (* Fields edited in the app (overrides on top of file metadata). *)
+        {|CREATE TABLE book_overrides (
+            book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+            field TEXT NOT NULL,
+            PRIMARY KEY (book_id, field)
+          )|};
+        {|CREATE TABLE collections (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            source TEXT NOT NULL,
+            UNIQUE (name, source)
+          )|};
+        {|CREATE TABLE book_collections (
+            book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+            collection_id INTEGER NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+            PRIMARY KEY (book_id, collection_id)
+          )|};
+        (* Books removed in the app; scans skip their files. *)
+        {|CREATE TABLE excluded_files (
+            sha256 TEXT PRIMARY KEY,
+            path TEXT NOT NULL,
+            title TEXT,
+            excluded_at TEXT NOT NULL DEFAULT (datetime('now'))
+          )|};
+        {|CREATE TABLE library_events (
+            id INTEGER PRIMARY KEY,
+            kind TEXT NOT NULL,
+            book_id INTEGER REFERENCES books(id) ON DELETE SET NULL,
+            details TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            seen INTEGER NOT NULL DEFAULT 0
+          )|};
+        "CREATE INDEX library_events_unseen ON library_events(seen, created_at)";
+        {|CREATE TABLE scan_state (
+            folder TEXT PRIMARY KEY,
+            scanned_at TEXT NOT NULL
+          )|};
+        {|CREATE TABLE settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+          )|};
+      ] );
   ]
 
 let create_table =
