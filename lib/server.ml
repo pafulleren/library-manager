@@ -34,8 +34,23 @@ let migrate database_path =
 let start ~assets (config : Config.t) =
   ensure_dir config.data_dir;
   ensure_dir config.library_dir;
+  let covers_dir = Config.covers_dir config in
+  ensure_dir covers_dir;
   let secret = load_or_create_secret (Config.secret_path config) in
   let database_path = Config.database_path config in
   migrate database_path;
+  let coordinator = Library.Coordinator.create () in
+  (* Kick off an initial background scan once the event loop starts. *)
+  Lwt.async (fun () ->
+      Lwt.catch
+        (fun () ->
+          let with_db f = Db.with_connection database_path f in
+          Lwt.map ignore
+            (Library.Coordinator.run coordinator ~with_db
+               ~library_dir:config.library_dir ~covers_dir ()))
+        (fun exn ->
+          Printf.eprintf "Startup scan failed: %s\n%!" (Printexc.to_string exn);
+          Lwt.return_unit));
   Dream.run ~interface:config.host ~port:config.port
-    (Web.app ~assets ~secret ~database_path)
+    (Web.app ~library_dir:config.library_dir ~covers_dir ~coordinator
+       ~staleness_seconds:config.scan_staleness ~assets ~secret ~database_path)

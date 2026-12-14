@@ -110,7 +110,7 @@ let frontend ~(assets : assets) request =
 
 (* Application ----------------------------------------------------------- *)
 
-let router ~assets =
+let router ~assets ~(ctx : Catalogue_api.ctx) =
   (* HEAD is GET without a body (curl -I, health checks, link checkers). *)
   let head handler request =
     let+ response = handler request in
@@ -119,6 +119,10 @@ let router ~assets =
   in
   Dream.router
     [
+      (* Multipart upload sits outside Http.json_only; protected by
+         require_user + X-Requested-With header. *)
+      Dream.scope "/api" [ Account_api.require_user ]
+        [ Dream.post "/books/upload" (Catalogue_api.upload_book ctx) ];
       Dream.scope "/api" [ Http.json_only ]
         [
           Dream.get "/health" health;
@@ -130,15 +134,48 @@ let router ~assets =
           Dream.post "/logout" Account_api.logout;
           (* Everything below needs a signed-in user. *)
           Dream.scope "/" [ Account_api.require_user ]
-            [ Dream.get "/me" Account_api.me ];
+            [
+              Dream.get "/me" Account_api.me;
+              Dream.get "/dashboard" Catalogue_api.dashboard;
+              Dream.get "/books" Catalogue_api.list_books;
+              Dream.get "/books/:id" Catalogue_api.get_book;
+              Dream.patch "/books/:id" Catalogue_api.patch_book;
+              Dream.delete "/books/:id" Catalogue_api.delete_book;
+              Dream.post "/books/:id/series/from-folder"
+                Catalogue_api.apply_series_from_folder;
+              Dream.get "/books/:id/cover" (Catalogue_api.get_cover ctx);
+              Dream.get "/books/:id/files/:file_id" (Catalogue_api.download_file ctx);
+              Dream.post "/series/from-folders"
+                Catalogue_api.apply_all_series_from_folders;
+              Dream.get "/authors" Catalogue_api.list_authors;
+              Dream.get "/series" Catalogue_api.list_series;
+              Dream.get "/collections" Catalogue_api.list_collections;
+              Dream.get "/folders" (Catalogue_api.list_folder ctx);
+              Dream.get "/library/scan" (Catalogue_api.scan_status ctx);
+              Dream.post "/library/scan" (Catalogue_api.trigger_scan ctx);
+              Dream.get "/library/excluded" Catalogue_api.list_excluded;
+              Dream.delete "/library/excluded/:sha256" Catalogue_api.restore_excluded;
+              Dream.get "/events" Catalogue_api.list_events;
+              Dream.post "/events/seen" Catalogue_api.mark_events_seen;
+              Dream.get "/settings/naming" Catalogue_api.get_naming_settings;
+              Dream.put "/settings/naming" Catalogue_api.put_naming_settings;
+              Dream.post "/settings/naming/preview" Catalogue_api.preview_naming_settings;
+            ];
           Dream.any "/**" (fun _ -> json_error `Not_Found "not found");
         ];
       Dream.get "/**" (frontend ~assets);
       Dream.head "/**" (head (frontend ~assets));
     ]
 
-let app ~assets ~secret ~database_path =
+let app ?(library_dir = "") ?(covers_dir = "") ?coordinator ?(staleness_seconds = 120)
+    ~assets ~secret ~database_path =
+  let coordinator =
+    match coordinator with Some c -> c | None -> Library.Coordinator.create ()
+  in
+  let ctx : Catalogue_api.ctx =
+    { library_dir; covers_dir; database_path; coordinator; staleness_seconds }
+  in
   Dream.logger @@ security_headers @@ Dream.set_secret secret
   @@ Dream.sql_pool ~post_connect:Db.configure
        (Uri.to_string (Db.uri database_path))
-  @@ Auth.load_user @@ router ~assets
+  @@ Auth.load_user @@ router ~assets ~ctx

@@ -6,6 +6,7 @@ type t = {
   port : int;
   data_dir : string;
   library_dir : string;
+  scan_staleness : int;
 }
 
 let absolute path =
@@ -39,15 +40,22 @@ let term =
       & info [ "library-dir" ] ~env:(env "LIBRARY_DIR") ~docv:"DIR"
           ~doc:"Directory containing your ebook files.")
   in
-  let make host port data_dir library_dir =
+  let scan_staleness =
+    Arg.(
+      value & opt int 120
+      & info [ "scan-staleness" ] ~env:(env "SCAN_STALENESS") ~docv:"SECONDS"
+          ~doc:"Minimum seconds between automatic scans of the same folder.")
+  in
+  let make host port data_dir library_dir scan_staleness =
     {
       host;
       port;
       data_dir = absolute data_dir;
       library_dir = absolute library_dir;
+      scan_staleness = max 0 scan_staleness;
     }
   in
-  Term.(const make $ host $ port $ data_dir $ library_dir)
+  Term.(const make $ host $ port $ data_dir $ library_dir $ scan_staleness)
 
 let database_path t = Filename.concat t.data_dir "library.db"
 let secret_path t = Filename.concat t.data_dir "secret"
