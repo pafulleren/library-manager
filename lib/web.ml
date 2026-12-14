@@ -143,6 +143,8 @@ let router ~assets ~(ctx : Catalogue_api.ctx) =
               Dream.patch "/books/:id" Catalogue_api.patch_book;
               Dream.delete "/books/:id" Catalogue_api.delete_book;
               Dream.post "/books/:id/enrich" (Catalogue_api.enrich_book ctx);
+              Dream.get "/books/:id/progress" Catalogue_api.get_progress;
+              Dream.put "/books/:id/progress" Catalogue_api.put_progress;
               Dream.post "/books/:id/series/from-folder"
                 Catalogue_api.apply_series_from_folder;
               Dream.get "/books/:id/cover" (Catalogue_api.get_cover ctx);

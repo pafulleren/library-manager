@@ -21,6 +21,7 @@ import pages/auth
 import pages/book
 import pages/browse
 import pages/dashboard
+import pages/reader
 import pages/settings
 import route.{type BrowseTab, type Route}
 import rsvp
@@ -77,6 +78,9 @@ type Model {
     confirm_delete: Bool,
     enrich: Option(lookup_panel.State),
     edit_form: Option(book.EditForm),
+    reader: Option(reader.State),
+    reader_progress: Option(Option(api.ReadingProgress)),
+    reader_mounted: Bool,
     settings: settings.State,
     events: List(api.LibraryEvent),
     unseen_events: Int,
@@ -110,6 +114,9 @@ fn init(_: Nil) -> #(Model, Effect(Msg)) {
       confirm_delete: False,
       enrich: None,
       edit_form: None,
+      reader: None,
+      reader_progress: None,
+      reader_mounted: False,
       settings: settings.empty(),
       events: [],
       unseen_events: 0,
@@ -187,6 +194,20 @@ type Msg {
   ApiReturnedEnrichLookup(Result(api.LookupResponse, api.ApiError))
   UserSelectedEnrichCandidate(api.LookupCandidate)
   ApiReturnedEnrichedBook(Result(api.BookDetail, api.ApiError))
+
+  // Reader
+  ApiReturnedProgress(Result(Option(api.ReadingProgress), api.ApiError))
+  ReaderReady(List(reader.TocItem))
+  ReaderRelocated(cfi: String, fraction: Float, chapter: String)
+  ReaderFailed(String)
+  ApiReturnedSavedProgress(Result(api.ReadingProgress, api.ApiError))
+  UserToggledToc
+  UserSelectedTocHref(String)
+  UserClickedReaderPrev
+  UserClickedReaderNext
+  UserClickedFontSmaller
+  UserClickedFontLarger
+  UserToggledReaderFlow
 
   // Notifications
   UserToggledEvents
@@ -424,7 +445,8 @@ fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
           Some(book.form_from_detail(detail))
         _ -> model.edit_form
       }
-      #(Model(..model, book_detail: Some(detail), edit_form:), effect.none())
+      let m2 = Model(..model, book_detail: Some(detail), edit_form:)
+      maybe_mount_reader(m2)
     }
     ApiReturnedBook(Error(err)) -> handle_api_error(model, err)
 
@@ -711,6 +733,109 @@ fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
       handle_api_error(Model(..model, enrich:), err)
     }
 
+    // Reader
+    ApiReturnedProgress(Ok(prog)) ->
+      maybe_mount_reader(Model(..model, reader_progress: Some(prog)))
+    ApiReturnedProgress(Error(_)) ->
+      maybe_mount_reader(Model(..model, reader_progress: Some(None)))
+    ReaderReady(toc) ->
+      case model.reader {
+        Some(r) -> #(
+          Model(..model, reader: Some(reader.State(..r, toc:, loading: False))),
+          effect.none(),
+        )
+        None -> #(model, effect.none())
+      }
+    ReaderRelocated(cfi, fraction, chapter) ->
+      case model.reader {
+        Some(r) -> {
+          let r2 = reader.State(..r, fraction:, chapter:)
+          let ch_opt = case string.trim(chapter) {
+            "" -> None
+            s -> Some(s)
+          }
+          let save_eff = case cfi {
+            "" -> effect.none()
+            _ ->
+              api.save_progress(
+                r.book_id,
+                cfi,
+                fraction,
+                ch_opt,
+                ApiReturnedSavedProgress,
+              )
+          }
+          #(Model(..model, reader: Some(r2)), save_eff)
+        }
+        None -> #(model, effect.none())
+      }
+    ReaderFailed(err) ->
+      case model.reader {
+        Some(r) -> #(
+          Model(
+            ..model,
+            reader: Some(reader.State(..r, loading: False, error: Some(err))),
+          ),
+          effect.none(),
+        )
+        None -> #(model, effect.none())
+      }
+    ApiReturnedSavedProgress(_) -> #(model, effect.none())
+    UserToggledToc ->
+      case model.reader {
+        Some(r) -> #(
+          Model(..model, reader: Some(reader.State(..r, toc_open: !r.toc_open))),
+          effect.none(),
+        )
+        None -> #(model, effect.none())
+      }
+    UserSelectedTocHref(href) ->
+      case model.reader {
+        Some(r) -> #(
+          Model(..model, reader: Some(reader.State(..r, toc_open: False))),
+          reader.go_to_href(href),
+        )
+        None -> #(model, effect.none())
+      }
+    UserClickedReaderPrev -> #(model, reader.prev())
+    UserClickedReaderNext -> #(model, reader.next())
+    UserClickedFontSmaller ->
+      case model.reader {
+        Some(r) -> {
+          let sz = int.max(12, r.font_size - 2)
+          #(
+            Model(..model, reader: Some(reader.State(..r, font_size: sz))),
+            reader.set_font_size(sz),
+          )
+        }
+        None -> #(model, effect.none())
+      }
+    UserClickedFontLarger ->
+      case model.reader {
+        Some(r) -> {
+          let sz = int.min(32, r.font_size + 2)
+          #(
+            Model(..model, reader: Some(reader.State(..r, font_size: sz))),
+            reader.set_font_size(sz),
+          )
+        }
+        None -> #(model, effect.none())
+      }
+    UserToggledReaderFlow ->
+      case model.reader {
+        Some(r) -> {
+          let flow = case r.flow {
+            "scrolled" -> "paginated"
+            _ -> "scrolled"
+          }
+          #(
+            Model(..model, reader: Some(reader.State(..r, flow:))),
+            reader.set_flow(flow),
+          )
+        }
+        None -> #(model, effect.none())
+      }
+
     // Notifications
     UserToggledEvents -> {
       let open = !model.events_open
@@ -979,6 +1104,19 @@ fn enter_route(
   new_route: Route,
   push push: Bool,
 ) -> #(Model, Effect(Msg)) {
+  let unmount_eff = case model.reader_mounted, new_route {
+    True, route.ReadBook(_) -> effect.none()
+    True, _ -> reader.unmount()
+    False, _ -> effect.none()
+  }
+  let #(reader_state, reader_progress, reader_mounted) = case new_route {
+    route.ReadBook(_) -> #(
+      model.reader,
+      model.reader_progress,
+      model.reader_mounted,
+    )
+    _ -> #(None, None, False)
+  }
   let last_browse = case new_route {
     route.Browse(tab) -> tab
     _ -> model.last_browse
@@ -991,6 +1129,9 @@ fn enter_route(
       events_open: False,
       confirm_delete: False,
       enrich: None,
+      reader: reader_state,
+      reader_progress:,
+      reader_mounted:,
     )
   let nav_eff = case push {
     True -> modem.push(route.to_path(new_route), None, None)
@@ -999,9 +1140,58 @@ fn enter_route(
   case model.session {
     SignedIn(_) -> {
       let #(m2, load_eff) = load_on_enter(model, new_route)
-      #(m2, effect.batch([nav_eff, load_eff]))
+      #(m2, effect.batch([unmount_eff, nav_eff, load_eff]))
     }
-    _ -> #(model, nav_eff)
+    _ -> #(model, effect.batch([unmount_eff, nav_eff]))
+  }
+}
+
+fn maybe_mount_reader(model: Model) -> #(Model, Effect(Msg)) {
+  case model.route, model.reader_mounted, model.book_detail, model.reader_progress {
+    route.ReadBook(id), False, Some(d), Some(prog_opt) if d.id == id -> {
+      let base = case model.reader {
+        Some(r) -> reader.State(..r, title: d.title)
+        None -> reader.initial(id, d.title)
+      }
+      case list.find(d.files, fn(f) { !f.missing }) {
+        Error(_) -> #(
+          Model(
+            ..model,
+            reader: Some(reader.State(
+              ..base,
+              loading: False,
+              error: Some("No readable EPUB file is available for this book."),
+            )),
+            reader_mounted: True,
+          ),
+          effect.none(),
+        )
+        Ok(f) -> {
+          let file_url =
+            "/api/books/"
+            <> int.to_string(d.id)
+            <> "/files/"
+            <> int.to_string(f.id)
+          let initial_cfi = case prog_opt {
+            Some(p) -> p.cfi
+            None -> ""
+          }
+          #(
+            Model(..model, reader: Some(base), reader_mounted: True),
+            reader.mount(
+              file_url,
+              initial_cfi,
+              base.font_size,
+              base.flow,
+              on_ready: ReaderReady,
+              on_relocate: ReaderRelocated,
+              on_error: ReaderFailed,
+            ),
+          )
+        }
+      }
+    }
+    _, _, _, _ -> #(model, effect.none())
   }
 }
 
@@ -1040,6 +1230,24 @@ fn load_route_data(model: Model, r: Route) -> #(Model, Effect(Msg)) {
       Model(..model, book_detail: None),
       api.get_book(id, ApiReturnedBook),
     )
+    route.ReadBook(id) -> {
+      let #(title, book_eff) = case model.book_detail {
+        Some(d) if d.id == id -> #(d.title, effect.none())
+        _ -> #("Loading…", api.get_book(id, ApiReturnedBook))
+      }
+      #(
+        Model(
+          ..model,
+          reader: Some(reader.initial(id, title)),
+          reader_progress: None,
+          reader_mounted: False,
+        ),
+        effect.batch([
+          book_eff,
+          api.get_progress(id, ApiReturnedProgress),
+        ]),
+      )
+    }
     route.EditBook(id) ->
       case model.book_detail {
         Some(d) if d.id == id -> #(
@@ -1229,24 +1437,43 @@ fn view(model: Model) -> Element(Msg) {
     SignedOut(form) ->
       scaffold.themed([auth.view(auth.SignIn, form, auth_handlers())])
     SignedIn(user) ->
-      scaffold.view(
-        title: route.title(model.route),
-        destinations:,
-        current: route.nav_section(model.route),
-        on_navigate: UserClickedNavDestination,
-        trailing: [
-          view_notifications_button(model.unseen_events),
-          view_health(model.health),
-        ],
-        scanning: model.scanning,
-        content: [
-          case model.events_open {
-            True -> view_events_panel(model.events, model.unseen_events)
-            False -> element.none()
-          },
-          view_page(model, user),
-        ],
-      )
+      case model.route, model.reader {
+        route.ReadBook(id), Some(r) ->
+          scaffold.themed([
+            reader.view(
+              r,
+              reader.Handlers(
+                on_close: UserNavigated(route.Book(id)),
+                on_toggle_toc: UserToggledToc,
+                on_go_href: UserSelectedTocHref,
+                on_prev: UserClickedReaderPrev,
+                on_next: UserClickedReaderNext,
+                on_font_smaller: UserClickedFontSmaller,
+                on_font_larger: UserClickedFontLarger,
+                on_toggle_flow: UserToggledReaderFlow,
+              ),
+            ),
+          ])
+        _, _ ->
+          scaffold.view(
+            title: route.title(model.route),
+            destinations:,
+            current: route.nav_section(model.route),
+            on_navigate: UserClickedNavDestination,
+            trailing: [
+              view_notifications_button(model.unseen_events),
+              view_health(model.health),
+            ],
+            scanning: model.scanning,
+            content: [
+              case model.events_open {
+                True -> view_events_panel(model.events, model.unseen_events)
+                False -> element.none()
+              },
+              view_page(model, user),
+            ],
+          )
+      }
   }
 }
 
@@ -1395,6 +1622,7 @@ fn view_page(model: Model, user: api.User) -> Element(Msg) {
         model.applying_series,
         dashboard.Handlers(
           on_open_book: fn(id) { UserNavigated(route.Book(id)) },
+          on_read_book: fn(id) { UserNavigated(route.ReadBook(id)) },
           on_apply_all_series: UserClickedApplyAllSeries,
           on_open_browse: UserNavigated(route.Browse(model.last_browse)),
           on_open_add: UserNavigated(route.Add),
@@ -1423,6 +1651,7 @@ fn view_page(model: Model, user: api.User) -> Element(Msg) {
         model.enrich,
         book.DetailHandlers(
           on_back: UserNavigated(route.Browse(model.last_browse)),
+          on_read: fn(id) { UserNavigated(route.ReadBook(id)) },
           on_edit: fn(id) { UserNavigated(route.EditBook(id)) },
           on_toggle_enrich: UserToggledEnrich,
           on_enrich_query: UserEditedEnrichQuery,
@@ -1434,6 +1663,11 @@ fn view_page(model: Model, user: api.User) -> Element(Msg) {
           on_confirm_delete: UserConfirmedDelete,
         ),
       )
+
+    route.ReadBook(_) ->
+      html.div([attribute.class("empty-state")], [
+        html.p([], [element.text("Opening reader…")]),
+      ])
 
     route.EditBook(id) ->
       case model.edit_form {

@@ -301,8 +301,22 @@ pub type MissingSeriesItem {
   MissingSeriesItem(book: BookSummary, suggestion: SeriesSuggestion)
 }
 
+pub type ReadingProgress {
+  ReadingProgress(
+    cfi: String,
+    fraction: Float,
+    chapter: Option(String),
+    updated_at: String,
+  )
+}
+
+pub type ContinueReadingItem {
+  ContinueReadingItem(book: BookSummary, progress: ReadingProgress)
+}
+
 pub type Dashboard {
   Dashboard(
+    continue_reading: List(ContinueReadingItem),
     recently_added: List(BookSummary),
     missing_books: List(BookSummary),
     missing_series: List(MissingSeriesItem),
@@ -605,7 +619,26 @@ fn missing_series_decoder() -> decode.Decoder(MissingSeriesItem) {
   decode.success(MissingSeriesItem(book:, suggestion:))
 }
 
+pub fn reading_progress_decoder() -> decode.Decoder(ReadingProgress) {
+  use cfi <- decode.field("cfi", decode.string)
+  use fraction <- decode.field("fraction", float_or_int())
+  use chapter <- decode.field("chapter", decode.optional(decode.string))
+  use updated_at <- decode.field("updated_at", decode.string)
+  decode.success(ReadingProgress(cfi:, fraction:, chapter:, updated_at:))
+}
+
+fn continue_reading_decoder() -> decode.Decoder(ContinueReadingItem) {
+  use book <- decode.field("book", book_summary_decoder())
+  use progress <- decode.field("progress", reading_progress_decoder())
+  decode.success(ContinueReadingItem(book:, progress:))
+}
+
 fn dashboard_decoder() -> decode.Decoder(Dashboard) {
+  use continue_reading <- decode.optional_field(
+    "continue_reading",
+    [],
+    decode.list(continue_reading_decoder()),
+  )
   use recently_added <- decode.field(
     "recently_added",
     decode.list(book_summary_decoder()),
@@ -627,6 +660,7 @@ fn dashboard_decoder() -> decode.Decoder(Dashboard) {
     decode.int,
   )
   decode.success(Dashboard(
+    continue_reading:,
     recently_added:,
     missing_books:,
     missing_series:,
@@ -1026,6 +1060,44 @@ pub fn enrich_book(
     "/api/books/" <> int.to_string(book_id) <> "/enrich",
     candidate_to_json(candidate),
     expect(book_detail_decoder(), handler),
+  )
+}
+
+pub fn get_progress(
+  book_id: Int,
+  handler: fn(Result(Option(ReadingProgress), ApiError)) -> msg,
+) -> Effect(msg) {
+  let decoder = {
+    use prog <- decode.field("progress", decode.optional(reading_progress_decoder()))
+    decode.success(prog)
+  }
+  rsvp.get(
+    "/api/books/" <> int.to_string(book_id) <> "/progress",
+    expect(decoder, handler),
+  )
+}
+
+pub fn save_progress(
+  book_id: Int,
+  cfi: String,
+  fraction: Float,
+  chapter: Option(String),
+  handler: fn(Result(ReadingProgress, ApiError)) -> msg,
+) -> Effect(msg) {
+  let body =
+    json.object([
+      #("cfi", json.string(cfi)),
+      #("fraction", json.float(fraction)),
+      #("chapter", opt_string_json(chapter)),
+    ])
+  let decoder = {
+    use prog <- decode.field("progress", reading_progress_decoder())
+    decode.success(prog)
+  }
+  rsvp.put(
+    "/api/books/" <> int.to_string(book_id) <> "/progress",
+    body,
+    expect(decoder, handler),
   )
 }
 

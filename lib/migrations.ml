@@ -130,6 +130,19 @@ let all : (int * string list) list =
             value TEXT NOT NULL
           )|};
       ] );
+    ( 4,
+      [
+        {|CREATE TABLE reading_progress (
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+            cfi TEXT NOT NULL,
+            fraction REAL NOT NULL DEFAULT 0.0,
+            chapter TEXT,
+            updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+            PRIMARY KEY (user_id, book_id)
+          )|};
+        "CREATE INDEX reading_progress_recent ON reading_progress(user_id, updated_at DESC)";
+      ] );
   ]
 
 let create_table =

@@ -1,6 +1,10 @@
 //// Dashboard (home page): recently added books and "Needs attention".
 
-import api.{type Dashboard, type LibraryEvent, type MissingSeriesItem}
+import api.{
+  type ContinueReadingItem, type Dashboard, type LibraryEvent,
+  type MissingSeriesItem,
+}
+import gleam/float
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -18,6 +22,7 @@ import ui/book_card
 pub type Handlers(msg) {
   Handlers(
     on_open_book: fn(Int) -> msg,
+    on_read_book: fn(Int) -> msg,
     on_apply_all_series: msg,
     on_open_browse: msg,
     on_open_add: msg,
@@ -41,6 +46,10 @@ pub fn view(
         || d.missing_series != []
         || d.changed_events != []
       html.div([attribute.class("page-stack")], [
+        case d.continue_reading {
+          [] -> element.none()
+          items -> view_continue_reading(items, h)
+        },
         case has_attention {
           True -> view_attention(d, applying_series, h)
           False -> element.none()
@@ -90,6 +99,44 @@ pub fn view(
       ])
     }
   }
+}
+
+fn view_continue_reading(
+  items: List(ContinueReadingItem),
+  h: Handlers(msg),
+) -> Element(msg) {
+  html.section([attribute.class("section")], [
+    html.div([attribute.class("section-header")], [
+      html.h2([], [element.text("Continue reading")]),
+    ]),
+    html.div(
+      [attribute.class("book-grid")],
+      list.map(items, fn(item) {
+        let pct = float.round(item.progress.fraction *. 100.0)
+        let width_str = int.to_string(pct) <> "%"
+        html.div([attribute.class("continue-wrap")], [
+          book_card.view(item.book, h.on_read_book),
+          html.div([attribute.class("continue-bar")], [
+            html.div([attribute.class("progress-track")], [
+              html.div(
+                [
+                  attribute.class("progress-fill"),
+                  attribute.style("width", width_str),
+                ],
+                [],
+              ),
+            ]),
+            html.span([attribute.class("muted")], [
+              element.text(case item.progress.chapter {
+                Some(ch) -> ch <> " · " <> width_str
+                None -> width_str
+              }),
+            ]),
+          ]),
+        ])
+      }),
+    ),
+  ])
 }
 
 fn view_attention(

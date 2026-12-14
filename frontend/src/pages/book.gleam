@@ -116,6 +116,7 @@ pub fn form_to_json(f: EditForm) -> json.Json {
 pub type DetailHandlers(msg) {
   DetailHandlers(
     on_back: msg,
+    on_read: fn(Int) -> msg,
     on_edit: fn(Int) -> msg,
     on_toggle_enrich: msg,
     on_enrich_query: fn(String) -> msg,
@@ -223,6 +224,18 @@ pub fn view_detail(
               _, _ -> element.none()
             },
             html.div([attribute.class("row")], [
+              case list.any(d.files, fn(f) { !f.missing }) {
+                True ->
+                  button.new()
+                  |> button.variant(button_variant.Filled)
+                  |> button.render([event.on_click(h.on_read(d.id))], [
+                    icon.new()
+                      |> icon.name("menu_book")
+                      |> icon.render([button.slot(button.Icon)]),
+                    element.text("Read"),
+                  ])
+                False -> element.none()
+              },
               button.new()
                 |> button.variant(button_variant.Tonal)
                 |> button.render([event.on_click(h.on_edit(d.id))], [

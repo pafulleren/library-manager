@@ -24,7 +24,9 @@ import "@m3e/icons/outlined/arrow_back";
 import "@m3e/icons/outlined/auto_stories";
 import "@m3e/icons/outlined/book";
 import "@m3e/icons/outlined/check_circle";
+import "@m3e/icons/outlined/chevron_left";
 import "@m3e/icons/outlined/chevron_right";
+import "@m3e/icons/outlined/close";
 import "@m3e/icons/outlined/cloud";
 import "@m3e/icons/outlined/cloud_done";
 import "@m3e/icons/outlined/cloud_off";
@@ -40,13 +42,17 @@ import "@m3e/icons/outlined/library_books";
 import "@m3e/icons/outlined/link_off";
 import "@m3e/icons/outlined/lock";
 import "@m3e/icons/outlined/logout";
+import "@m3e/icons/outlined/menu_book";
 import "@m3e/icons/outlined/notifications";
 import "@m3e/icons/outlined/person";
 import "@m3e/icons/outlined/refresh";
+import "@m3e/icons/outlined/remove";
 import "@m3e/icons/outlined/restore_from_trash";
 import "@m3e/icons/outlined/search";
 import "@m3e/icons/outlined/settings";
+import "@m3e/icons/outlined/toc";
 import "@m3e/icons/outlined/upload";
+import "@m3e/icons/outlined/view_day";
 import "@m3e/icons/outlined/warning";
 
 export function register() {

@@ -115,6 +115,22 @@ type preview_sample = {
   suggestion : series_suggestion;
 }
 
+type reading_progress = {
+  cfi : string;
+  fraction : float;
+  chapter : string option;
+  updated_at : string;
+}
+
+let progress_to_json (p : reading_progress) : Yojson.Safe.t =
+  `Assoc
+    [
+      ("cfi", `String p.cfi);
+      ("fraction", `Float p.fraction);
+      ("chapter", match p.chapter with Some s -> `String s | None -> `Null);
+      ("updated_at", `String p.updated_at);
+    ]
+
 type naming_preview = {
   total_without_series : int;
   matched : int;
@@ -367,6 +383,25 @@ module Q = struct
   let update_book_title =
     (t3 string string int ->. unit)
       "UPDATE books SET title = ?, sort_title = ?, updated_at = datetime('now') WHERE id = ?"
+
+  let get_progress =
+    (t2 int int ->? t4 string float (option string) string)
+      "SELECT cfi, fraction, chapter, updated_at FROM reading_progress \
+       WHERE user_id = ? AND book_id = ?"
+
+  let upsert_progress =
+    (t2 (t2 int int) (t3 string float (option string)) ->. unit)
+      "INSERT INTO reading_progress (user_id, book_id, cfi, fraction, chapter, updated_at) \
+       VALUES (?, ?, ?, ?, ?, datetime('now')) \
+       ON CONFLICT(user_id, book_id) DO UPDATE SET \
+         cfi = excluded.cfi, fraction = excluded.fraction, chapter = excluded.chapter, \
+         updated_at = datetime('now')"
+
+  let recent_progress =
+    (t2 int int ->* t2 int (t4 string float (option string) string))
+      "SELECT book_id, cfi, fraction, chapter, updated_at FROM reading_progress \
+       WHERE user_id = ? AND fraction < 0.99 \
+       ORDER BY updated_at DESC LIMIT ?"
 end
 
 let decode_string_list raw =
@@ -985,8 +1020,36 @@ let list_excluded (module C : Caqti_lwt.CONNECTION) =
 let restore_excluded (module C : Caqti_lwt.CONNECTION) sha256 =
   ok (C.exec Q.delete_excluded sha256)
 
-let dashboard db =
+let get_progress (module C : Caqti_lwt.CONNECTION) ~user_id ~book_id =
+  let+ row = ok (C.find_opt Q.get_progress (user_id, book_id)) in
+  Option.map
+    (fun (cfi, fraction, chapter, updated_at) -> { cfi; fraction; chapter; updated_at })
+    row
+
+let save_progress ((module C : Caqti_lwt.CONNECTION) as db) ~user_id ~book_id ~cfi ~fraction
+    ~chapter =
+  let* existing = ok (C.find_opt Q.book_detail_raw book_id) in
+  match existing with
+  | None -> Lwt.return None
+  | Some _ ->
+      let frac = max 0.0 (min 1.0 fraction) in
+      let* () = ok (C.exec Q.upsert_progress ((user_id, book_id), (cfi, frac, chapter))) in
+      get_progress db ~user_id ~book_id
+
+let dashboard db ~user_id =
+  let (module C : Caqti_lwt.CONNECTION) = db in
   let* all, files_tbl = load_all_summaries db in
+  let by_id : (int, book_summary) Hashtbl.t = Hashtbl.create (List.length all + 8) in
+  List.iter (fun (b : book_summary) -> Hashtbl.replace by_id b.id b) all;
+  let* prog_rows = ok (C.collect_list Q.recent_progress (user_id, 12)) in
+  let continue_reading =
+    List.filter_map
+      (fun (bid, (cfi, fraction, chapter, updated_at)) ->
+        Option.map
+          (fun b -> (b, { cfi; fraction; chapter; updated_at }))
+          (Hashtbl.find_opt by_id bid))
+      prog_rows
+  in
   let recently_added = sort_books "added" all |> List.filteri (fun i _ -> i < 12) in
   let missing_books = List.filter (fun (b : book_summary) -> b.missing) all in
   let* pats = get_naming_patterns db in
@@ -1008,7 +1071,8 @@ let dashboard db =
   in
   let* evs, unseen_count = list_events db ~unseen:true ~limit:20 () in
   let changed_events = List.filter (fun (e : event_row) -> e.kind = "changed") evs in
-  Lwt.return (recently_added, missing_books, missing_series, changed_events, unseen_count)
+  Lwt.return
+    (continue_reading, recently_added, missing_books, missing_series, changed_events, unseen_count)
 
 (* Covers, files & uploads ------------------------------------------------ *)
 

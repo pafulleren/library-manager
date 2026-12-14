@@ -320,7 +320,30 @@ let test_events_and_naming_settings () =
     (j_enriched |> member "title" |> to_string);
   Alcotest.(check string) "enriched description" "Expanded blurb."
     (j_enriched |> member "description" |> to_string);
-  Alcotest.(check int) "enriched pages" 688 (j_enriched |> member "page_count" |> to_int)
+  Alcotest.(check int) "enriched pages" 688 (j_enriched |> member "page_count" |> to_int);
+
+  (* Reading progress + Continue reading on dashboard *)
+  let j_p0 = json_body (get t (Printf.sprintf "/api/books/%d/progress" new_id)) in
+  Alcotest.(check bool) "initial progress null" true (j_p0 |> member "progress" = `Null);
+  let r_p1 =
+    put t (Printf.sprintf "/api/books/%d/progress" new_id)
+      {|{"cfi":"epubcfi(/6/4!/4/2/1:0)","fraction":0.35,"chapter":"Chapter 3"}|}
+  in
+  Alcotest.check status "save progress 200" `OK (Dream.status r_p1);
+  let j_p1 = json_body r_p1 |> member "progress" in
+  Alcotest.(check string) "cfi saved" "epubcfi(/6/4!/4/2/1:0)" (j_p1 |> member "cfi" |> to_string);
+  Alcotest.(check string) "chapter saved" "Chapter 3" (j_p1 |> member "chapter" |> to_string);
+  let j_dash = json_body (get t "/api/dashboard") in
+  let cr = j_dash |> member "continue_reading" |> to_list in
+  Alcotest.(check int) "1 book in continue_reading" 1 (List.length cr);
+  Alcotest.(check int) "continue_reading book id" new_id
+    (List.hd cr |> member "book" |> member "id" |> to_int);
+  (* Finishing book (>= 0.99) removes it from continue_reading *)
+  ignore
+    (put t (Printf.sprintf "/api/books/%d/progress" new_id)
+       {|{"cfi":"epubcfi(/6/99!/4/2)","fraction":1.0}|});
+  let cr2 = json_body (get t "/api/dashboard") |> member "continue_reading" |> to_list in
+  Alcotest.(check int) "finished book leaves continue_reading" 0 (List.length cr2)
 
 let tests =
   [

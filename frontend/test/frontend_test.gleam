@@ -31,6 +31,7 @@ pub fn route_from_uri_test() {
   assert parse("/folders/Fantasy/Earthsea")
     == route.Browse(route.Folders("Fantasy/Earthsea"))
   assert parse("/books/42") == route.Book(42)
+  assert parse("/books/42/read") == route.ReadBook(42)
   assert parse("/books/42/edit") == route.EditBook(42)
   assert parse("/books/abc") == route.NotFound
   assert parse("/add") == route.Add
@@ -50,6 +51,7 @@ pub fn route_round_trip_test() {
     route.Browse(route.Folders("")),
     route.Browse(route.Folders("Sci-Fi/Dune")),
     route.Book(7),
+    route.ReadBook(7),
     route.EditBook(7),
     route.Add,
     route.Settings,
@@ -122,6 +124,15 @@ pub fn lookup_candidate_decoder_test() {
   assert c.series == Some("Dune Chronicles")
   assert c.series_index == Some(1.0)
   assert c.source == "hardcover"
+}
+
+pub fn reading_progress_decoder_test() {
+  let body =
+    "{\"cfi\":\"epubcfi(/6/4!/4/2)\",\"fraction\":0.42,\"chapter\":\"Chapter 2\",\"updated_at\":\"2026-01-01T00:00:00Z\"}"
+  let assert Ok(p) = json.parse(body, api.reading_progress_decoder())
+  assert p.cfi == "epubcfi(/6/4!/4/2)"
+  assert p.fraction == 0.42
+  assert p.chapter == Some("Chapter 2")
 }
 
 fn list_all(items: List(a), pred: fn(a) -> Bool) -> Bool {

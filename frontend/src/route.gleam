@@ -18,6 +18,7 @@ pub type Route {
   Home
   Browse(BrowseTab)
   Book(id: Int)
+  ReadBook(id: Int)
   EditBook(id: Int)
   Add
   Settings
@@ -47,6 +48,11 @@ pub fn from_uri(uri: Uri) -> Route {
     ["books", id_str] ->
       case int.parse(id_str) {
         Ok(id) -> Book(id)
+        Error(_) -> NotFound
+      }
+    ["books", id_str, "read"] ->
+      case int.parse(id_str) {
+        Ok(id) -> ReadBook(id)
         Error(_) -> NotFound
       }
     ["books", id_str, "edit"] ->
@@ -79,6 +85,7 @@ pub fn to_path(route: Route) -> String {
         "/",
       )
     Book(id) -> "/books/" <> int.to_string(id)
+    ReadBook(id) -> "/books/" <> int.to_string(id) <> "/read"
     EditBook(id) -> "/books/" <> int.to_string(id) <> "/edit"
     Add -> "/add"
     Settings -> "/settings"
@@ -103,6 +110,7 @@ pub fn title(route: Route) -> String {
         _ -> "Folders"
       }
     Book(_) -> "Book"
+    ReadBook(_) -> "Reader"
     EditBook(_) -> "Edit book"
     Add -> "Add books"
     Settings -> "Settings"
@@ -114,7 +122,7 @@ pub fn title(route: Route) -> String {
 pub fn nav_section(route: Route) -> Route {
   case route {
     Home -> Home
-    Browse(_) | Book(_) | EditBook(_) -> Browse(Books)
+    Browse(_) | Book(_) | ReadBook(_) | EditBook(_) -> Browse(Books)
     Add -> Add
     Settings -> Settings
     NotFound -> Home

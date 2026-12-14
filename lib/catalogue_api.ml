@@ -289,13 +289,67 @@ let list_folder ctx request =
              ("books", `List (List.map Books.summary_to_json listing.books));
            ])
 
+let current_user_id request =
+  match Auth.current_user request with
+  | Some u -> u.id
+  | None -> 0
+
+let get_progress request =
+  match int_param request "id" with
+  | None -> Http.error ~status:`Bad_Request "Invalid book id"
+  | Some book_id ->
+      let user_id = current_user_id request in
+      let* prog = Dream.sql request (fun db -> Books.get_progress db ~user_id ~book_id) in
+      Http.json
+        (`Assoc
+           [ ("progress", match prog with Some p -> Books.progress_to_json p | None -> `Null) ])
+
+let put_progress request =
+  match int_param request "id" with
+  | None -> Http.error ~status:`Bad_Request "Invalid book id"
+  | Some book_id ->
+      Http.with_object request @@ fun fields ->
+      let cfi = Http.string_field fields "cfi" in
+      if cfi = "" then Http.error ~code:422 ~extra:[ ("field", `String "cfi") ] "cfi is required"
+      else
+        let fraction =
+          match List.assoc_opt "fraction" fields with
+          | Some (`Float f) -> f
+          | Some (`Int i) -> float_of_int i
+          | _ -> 0.0
+        in
+        let chapter =
+          match List.assoc_opt "chapter" fields with
+          | Some (`String s) when String.trim s <> "" -> Some (String.trim s)
+          | _ -> None
+        in
+        let user_id = current_user_id request in
+        let* res =
+          Dream.sql request (fun db ->
+              Books.save_progress db ~user_id ~book_id ~cfi ~fraction ~chapter)
+        in
+        match res with
+        | None -> Http.error ~status:`Not_Found "Book not found"
+        | Some p -> Http.json (`Assoc [ ("progress", Books.progress_to_json p) ])
+
 let dashboard request =
-  let* recently_added, missing_books, missing_series, changed_events, unseen_count =
-    Dream.sql request Books.dashboard
+  let user_id = current_user_id request in
+  let* continue_reading, recently_added, missing_books, missing_series, changed_events, unseen_count =
+    Dream.sql request (fun db -> Books.dashboard db ~user_id)
   in
   Http.json
     (`Assoc
        [
+         ( "continue_reading",
+           `List
+             (List.map
+                (fun (b, p) ->
+                  `Assoc
+                    [
+                      ("book", Books.summary_to_json b);
+                      ("progress", Books.progress_to_json p);
+                    ])
+                continue_reading) );
          ("recently_added", `List (List.map Books.summary_to_json recently_added));
          ( "needs_attention",
            `Assoc
