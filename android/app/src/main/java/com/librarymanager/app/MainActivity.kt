@@ -107,7 +107,12 @@ class MainActivity : AppCompatActivity() {
                     view: WebView?,
                     request: WebResourceRequest?
                 ): Boolean {
-                    val uri = request?.url ?: return false
+                    // Never intercept subframe loads (e.g. foliate-js blob: chapter iframes).
+                    if (request == null || !request.isForMainFrame) return false
+                    val uri = request.url ?: return false
+                    if (uri.scheme == "blob" || uri.scheme == "data" || uri.scheme == "about") {
+                        return false
+                    }
                     return if (uri.host == "127.0.0.1" || uri.host == "localhost") {
                         false
                     } else {
