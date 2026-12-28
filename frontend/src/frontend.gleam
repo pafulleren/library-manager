@@ -41,6 +41,12 @@ fn register_components() -> Nil
 @external(javascript, "./m3e_ffi.mjs", "show_snackbar")
 fn do_snackbar(message: String) -> Nil
 
+@external(javascript, "./android_ffi.mjs", "has_android_bridge")
+fn has_android_bridge() -> Bool
+
+@external(javascript, "./android_ffi.mjs", "open_android_settings")
+fn do_open_android_settings() -> Nil
+
 fn snackbar(message: String) -> Effect(Msg) {
   effect.from(fn(_) { do_snackbar(message) })
 }
@@ -218,6 +224,7 @@ type Msg {
   ApiReturnedMarkEventsSeen(Result(Nil, api.ApiError))
 
   // Settings
+  UserClickedAndroidSettings
   ApiReturnedLibrarySettings(Result(api.LibrarySettings, api.ApiError))
   UserEditedGenresDir(String)
   UserClickedSaveLibrarySettings
@@ -875,6 +882,10 @@ fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
     ApiReturnedMarkEventsSeen(Error(err)) -> handle_api_error(model, err)
 
     // Settings
+    UserClickedAndroidSettings -> #(
+      model,
+      effect.from(fn(_) { do_open_android_settings() }),
+    )
     ApiReturnedLibrarySettings(Ok(s)) -> #(
       Model(
         ..model,
@@ -1705,8 +1716,10 @@ fn view_page(model: Model, user: api.User) -> Element(Msg) {
       settings.view(
         user,
         model.settings,
+        has_android_bridge(),
         settings.Handlers(
           on_sign_out: UserClickedSignOut,
+          on_open_android_settings: UserClickedAndroidSettings,
           on_genres_dir: UserEditedGenresDir,
           on_save_library: UserClickedSaveLibrarySettings,
           on_hardcover_token: UserEditedHardcoverToken,

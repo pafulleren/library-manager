@@ -402,6 +402,9 @@ module Q = struct
       "SELECT book_id, cfi, fraction, chapter, updated_at FROM reading_progress \
        WHERE user_id = ? AND fraction < 0.99 \
        ORDER BY updated_at DESC LIMIT ?"
+
+  let vacuum_into = (string ->. unit) "VACUUM INTO ?"
+  let clear_sessions = (unit ->. unit) "DELETE FROM sessions"
 end
 
 let decode_string_list raw =
@@ -1295,3 +1298,58 @@ let enrich_book_from_candidate ((module C : Caqti_lwt.CONNECTION) as db) ~covers
             Lwt.fail exn)
       in
       get_book db book_id
+
+(* Online backup export --------------------------------------------------- *)
+
+let export_backup (module C : Caqti_lwt.CONNECTION) ~covers_dir =
+  let tmp = Filename.temp_file "library-manager-backup-" ".db" in
+  (try Sys.remove tmp with _ -> ());
+  let cleanup () =
+    List.iter
+      (fun p -> try if Sys.file_exists p then Sys.remove p with _ -> ())
+      [ tmp; tmp ^ "-wal"; tmp ^ "-shm" ];
+    Lwt.return_unit
+  in
+  Lwt.finalize
+    (fun () ->
+      let* () = ok (C.exec Q.vacuum_into tmp) in
+      (* Strip active login sessions from the exported snapshot. *)
+      let* () =
+        Db.with_connection tmp (fun (module S : Caqti_lwt.CONNECTION) ->
+            let* () = ok (S.exec Q.clear_sessions ()) in
+            ok (S.exec ((Caqti_type.unit ->. Caqti_type.unit) ~oneshot:true "PRAGMA journal_mode = DELETE") ()))
+      in
+      let db_bytes = In_channel.with_open_bin tmp In_channel.input_all in
+      let add_member zip ~path ~deflate bytes =
+        let file =
+          if deflate then Zipc.File.deflate_of_binary_string bytes
+          else Zipc.File.stored_of_binary_string bytes
+        in
+        match Result.bind file (fun f -> Zipc.Member.make ~path (Zipc.Member.File f)) with
+        | Ok m -> Zipc.add m zip
+        | Error e -> failwith ("backup zip: " ^ e)
+      in
+      let zip = add_member Zipc.empty ~path:"library.db" ~deflate:true db_bytes in
+      let zip =
+        if covers_dir <> "" && Sys.file_exists covers_dir then
+          let entries =
+            try Sys.readdir covers_dir |> Array.to_list |> List.sort String.compare
+            with Sys_error _ -> []
+          in
+          List.fold_left
+            (fun acc name ->
+              if name = "" || name.[0] = '.' then acc
+              else
+                let full = Filename.concat covers_dir name in
+                match Unix.stat full with
+                | { Unix.st_kind = Unix.S_REG; _ } ->
+                    let bytes = In_channel.with_open_bin full In_channel.input_all in
+                    add_member acc ~path:("covers/" ^ name) ~deflate:false bytes
+                | _ | (exception Unix.Unix_error _) -> acc)
+            zip entries
+        else zip
+      in
+      match Zipc.to_binary_string zip with
+      | Ok s -> Lwt.return s
+      | Error e -> Lwt.fail_with ("backup zip: " ^ e))
+    cleanup

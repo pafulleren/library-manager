@@ -89,6 +89,7 @@ pub fn to_patterns(state: State) -> NamingPatterns {
 pub type Handlers(msg) {
   Handlers(
     on_sign_out: msg,
+    on_open_android_settings: msg,
     on_genres_dir: fn(String) -> msg,
     on_save_library: msg,
     on_hardcover_token: fn(String) -> msg,
@@ -102,8 +103,35 @@ pub type Handlers(msg) {
   )
 }
 
-pub fn view(user: User, state: State, h: Handlers(msg)) -> Element(msg) {
+pub fn view(
+  user: User,
+  state: State,
+  is_android: Bool,
+  h: Handlers(msg),
+) -> Element(msg) {
   html.div([attribute.class("page-stack settings")], [
+    case is_android {
+      True ->
+        html.section([attribute.class("section")], [
+          html.h2([], [element.text("Android app")]),
+          html.p([attribute.class("muted")], [
+            element.text(
+              "Choose your library folder, toggle LAN access, or export/import a data backup.",
+            ),
+          ]),
+          html.div([attribute.class("row")], [
+            button.new()
+              |> button.variant(button_variant.Tonal)
+              |> button.render([event.on_click(h.on_open_android_settings)], [
+                icon.new()
+                  |> icon.name("folder_open")
+                  |> icon.render([button.slot(button.Icon)]),
+                element.text("Storage & server settings"),
+              ]),
+          ]),
+        ])
+      False -> element.none()
+    },
     html.section([attribute.class("section")], [
       html.h2([], [element.text("Account")]),
       html.div([attribute.class("settings-row")], [
@@ -299,6 +327,23 @@ pub fn view(user: User, state: State, h: Handlers(msg)) -> Element(msg) {
           ])
         None -> element.none()
       },
+    ]),
+    html.section([attribute.class("section")], [
+      html.h2([], [element.text("Data backup")]),
+      html.p([attribute.class("muted")], [
+        element.text(
+          "Download a zip snapshot of your database (metadata, settings, reading progress) and cached covers. Login sessions are excluded.",
+        ),
+      ]),
+      html.div([attribute.class("row")], [
+        html.a(
+          [attribute.class("download-link"), attribute.href("/api/backup")],
+          [
+            icon.new() |> icon.name("download") |> icon.render([]),
+            element.text("Download backup (.zip)"),
+          ],
+        ),
+      ]),
     ]),
     html.section([attribute.class("section")], [
       html.h2([], [element.text("Removed books")]),

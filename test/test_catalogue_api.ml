@@ -374,7 +374,33 @@ let test_events_and_naming_settings () =
     (put t (Printf.sprintf "/api/books/%d/progress" new_id)
        {|{"cfi":"epubcfi(/6/99!/4/2)","fraction":1.0}|});
   let cr2 = json_body (get t "/api/dashboard") |> member "continue_reading" |> to_list in
-  Alcotest.(check int) "finished book leaves continue_reading" 0 (List.length cr2)
+  Alcotest.(check int) "finished book leaves continue_reading" 0 (List.length cr2);
+
+  (* Online backup export contains library.db without active sessions *)
+  let r_bak = get t "/api/backup" in
+  Alcotest.check status "backup 200" `OK (Dream.status r_bak);
+  Alcotest.(check (option string)) "backup mime" (Some "application/zip")
+    (Dream.header r_bak "Content-Type");
+  let zip =
+    match Zipc.of_binary_string (body r_bak) with
+    | Ok z -> z
+    | Error e -> Alcotest.fail ("invalid backup zip: " ^ e)
+  in
+  let db_member =
+    match Zipc.find "library.db" zip with
+    | Some m -> m
+    | None -> Alcotest.fail "library.db missing from backup"
+  in
+  let db_bytes =
+    match Zipc.Member.kind db_member with
+    | Zipc.Member.File f -> (
+        match Zipc.File.to_binary_string f with
+        | Ok s -> s
+        | Error e -> Alcotest.fail e)
+    | _ -> Alcotest.fail "library.db is not a file"
+  in
+  Alcotest.(check bool) "sqlite header" true
+    (String.starts_with ~prefix:"SQLite format 3\000" db_bytes)
 
 let tests =
   [

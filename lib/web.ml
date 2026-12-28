@@ -173,6 +173,7 @@ let router ~assets ~(ctx : Catalogue_api.ctx) =
               Dream.get "/settings/naming" Catalogue_api.get_naming_settings;
               Dream.put "/settings/naming" Catalogue_api.put_naming_settings;
               Dream.post "/settings/naming/preview" Catalogue_api.preview_naming_settings;
+              Dream.get "/backup" (Catalogue_api.download_backup ctx);
             ];
           Dream.any "/**" (fun _ -> json_error `Not_Found "not found");
         ];

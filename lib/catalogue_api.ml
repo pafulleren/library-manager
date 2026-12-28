@@ -226,6 +226,17 @@ let download_file ctx request =
                   Dream.respond ~headers:base_headers bytes)
   | _ -> Http.error ~status:`Bad_Request "Invalid book or file id"
 
+let download_backup ctx request =
+  let* bytes = Dream.sql request (fun db -> Books.export_backup db ~covers_dir:ctx.covers_dir) in
+  Dream.respond
+    ~headers:
+      [
+        ("Content-Type", "application/zip");
+        ("Content-Disposition", {|attachment; filename="library-manager-backup.zip"|});
+        ("Cache-Control", "no-store");
+      ]
+    bytes
+
 (* Upload ----------------------------------------------------------------- *)
 
 let max_upload_bytes = 200 * 1024 * 1024
