@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Library Manager</string>
+    <string name="settings_title">Storage &amp; Server</string>
+    <string name="pick_folder_title">Choose Library Folder</string>
+    <string name="notif_channel_name">Library Server</string>
+    <string name="notif_channel_desc">Keeps the local library server running while you read</string>
+</resources>

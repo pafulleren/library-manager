@@ -14,3 +14,12 @@ frontend/prebuilt/
 # Local runtime data
 data/
 library/
+
+
+# Android build outputs & staged binary/CA assets
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/app/src/main/jniLibs/
+android/app/src/main/assets/ca-certificates.crt

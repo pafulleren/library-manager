@@ -75,6 +75,7 @@ jobs:
     needs: check
     if: needs.check.outputs.needed == 'true'
     uses: ./.github/workflows/build.yml
+    secrets: inherit
     with:
       ref: ${{ needs.check.outputs.tag }}
       version: ${{ needs.check.outputs.version }}

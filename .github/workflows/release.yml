@@ -35,6 +35,7 @@ jobs:
   build:
     needs: meta
     uses: ./.github/workflows/build.yml
+    secrets: inherit
     with:
       ref: refs/tags/${{ needs.meta.outputs.tag }}
       version: ${{ needs.meta.outputs.version }}

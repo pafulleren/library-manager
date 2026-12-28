@@ -49,14 +49,19 @@ jobs:
           pattern: static-*
           path: dist
           merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          name: android-apk
+          path: dist
       - name: Release assets
         run: |
           cd dist
-          sha256sum library-manager-linux-* BUILDINFO-*.json > SHA256SUMS
+          sha256sum library-manager-linux-* library-manager-android-arm64.apk BUILDINFO-*.json > SHA256SUMS
           cat SHA256SUMS
       - name: GitHub release
         run: |
           assets=(dist/library-manager-linux-amd64 dist/library-manager-linux-arm64
+                  dist/library-manager-android-arm64.apk
                   dist/BUILDINFO-linux-amd64.json dist/BUILDINFO-linux-arm64.json dist/SHA256SUMS)
           if [ "${{ inputs.mode }}" = "release" ]; then
             if gh release view "$TAG" >/dev/null 2>&1; then
